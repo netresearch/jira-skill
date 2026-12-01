@@ -80,6 +80,23 @@ detect_format() {
     fi
 }
 
+# Print the lower-cased host of a git remote URL, or nothing for a local path.
+# Handles scheme URLs (https://user@host:port/path, ssh://git@host/path) and
+# the scp-like form ([user@]host:path) that git uses when no slash precedes
+# the first colon.
+remote_host() {
+    local url="$1" host=""
+    if [[ "$url" == *"://"* ]]; then
+        host="${url#*://}"
+        host="${host%%/*}"
+        host="${host##*@}"
+        host="${host%%:*}"
+    elif [[ "$url" =~ ^([^/@]+@)?([^/:]+): ]]; then
+        host="${BASH_REMATCH[2]}"
+    fi
+    printf '%s\n' "${host,,}"
+}
+
 # Detect hosting platform from CI env, git remote, or flag
 detect_platform() {
     if [[ -n "$PLATFORM" ]]; then
@@ -90,10 +107,14 @@ detect_platform() {
         return
     fi
     if [[ "${GITHUB_ACTIONS:-}" == "true" ]]; then
-        # Forgejo/Gitea Actions also export GITHUB_ACTIONS=true; tell them apart
-        # by the server URL — github.com (or a *.github.* Enterprise host) is real
-        # GitHub, anything else is a self-hosted Forgejo/Gitea instance.
-        if [[ -n "${GITHUB_SERVER_URL:-}" && "${GITHUB_SERVER_URL}" != *"github."* ]]; then
+        # Forgejo/Gitea Actions also export GITHUB_ACTIONS=true. They are told
+        # apart by what their runners set, not by the server's hostname: a
+        # GitHub Enterprise Server can run on any hostname. The Forgejo runner
+        # sets FORGEJO_ACTIONS=true (Forgejo Actions reference), the Gitea
+        # act_runner sets GITEA_ACTIONS=true, and both point GITHUB_API_URL at
+        # <instance>/api/v1, where GitHub uses api.github.com or /api/v3.
+        if [[ "${FORGEJO_ACTIONS:-}" == "true" || "${GITEA_ACTIONS:-}" == "true" \
+            || "${GITHUB_API_URL:-}" == */api/v1 ]]; then
             PLATFORM="$FORGEJO"
         else
             PLATFORM="$GITHUB"
@@ -104,13 +125,17 @@ detect_platform() {
         PLATFORM="$GITLAB"
         return
     fi
-    local remote_url=""
+    # Only the remote's HOST names the platform. The whole URL also holds the
+    # owner and repository name, so git@github.com:org/gitea-tools.git or
+    # git@gitlab.com:team/github-tools.git would match the wrong name.
+    local remote_url="" host=""
     remote_url=$(git remote get-url origin 2>/dev/null || true)
-    if [[ "$remote_url" == *"$FORGEJO"* || "$remote_url" == *"gitea"* ]]; then
+    host=$(remote_host "$remote_url")
+    if [[ "$host" == *"$FORGEJO"* || "$host" == *"gitea"* ]]; then
         PLATFORM="$FORGEJO"
-    elif [[ "$remote_url" == *"$GITHUB"* ]]; then
+    elif [[ "$host" == *"$GITHUB"* ]]; then
         PLATFORM="$GITHUB"
-    elif [[ "$remote_url" == *"$GITLAB"* ]]; then
+    elif [[ "$host" == *"$GITLAB"* ]]; then
         PLATFORM="$GITLAB"
     elif [[ -f "$GITLAB_CI_FILE" ]]; then
         # Infer GitLab from CI config presence (e.g. self-hosted GitLab)
@@ -338,6 +363,47 @@ check_architecture_doc() {
     fi
 }
 
+# Print .gitlab-ci.yml and every existing file it pulls in with include:
+# local, one path per line; nothing when there is no .gitlab-ci.yml.
+# Portable parser using awk — handles these GitLab CI forms:
+#   include: { local: 'path' }
+#   include:
+#     - local: 'path'
+#     - { local: 'path' }
+# GitLab resolves a local path from the repository root, so a leading `/` is
+# dropped, and `*` globs are expanded. The GitLab CI reference shows one path
+# per `local:` and does not document a list; the inline list `local: [a, b]`
+# is read as it always was, a nested block list under `local:` is not.
+# Skips PCRE (-P) and lookaround for BSD/macOS grep portability: the script
+# depends on coreutils and git only.
+gitlab_ci_files() {
+    [[ -f "$GITLAB_CI_FILE" ]] || return 0
+    printf '%s\n' "$GITLAB_CI_FILE"
+    local inc_pattern inc_file
+    while IFS= read -r inc_pattern; do
+        inc_pattern="${inc_pattern#/}"
+        [[ -z "$inc_pattern" ]] && continue
+        # shellcheck disable=SC2086  # word splitting and globbing are the point
+        for inc_file in $inc_pattern; do
+            [[ -f "$inc_file" ]] && printf '%s\n' "$inc_file"
+        done
+    done < <(awk '
+        { line = $0; sub(/[[:space:]]+#.*/, "", line) }
+        line ~ /^[[:space:]]*(-[[:space:]]*)?(include:[[:space:]]*)?([{][[:space:]]*)?local:[[:space:]]*[[]/ {
+            # list form: local: [a.yml, b.yml]
+            s = line; sub(/.*local:[[:space:]]*[[]/, "", s); sub(/[]].*/, "", s)
+            n = split(s, a, /[[:space:]]*,[[:space:]]*/)
+            for (i = 1; i <= n; i++) print a[i]
+            next
+        }
+        line ~ /^[[:space:]]*(-[[:space:]]*)?(include:[[:space:]]*)?([{][[:space:]]*)?local:[[:space:]]*[^[:space:][]/ {
+            # scalar forms: local: path, - local: path, { local: path }
+            s = line; sub(/.*local:[[:space:]]*/, "", s); sub(/[[:space:]]*[,}].*/, "", s)
+            print s
+        }
+    ' "$GITLAB_CI_FILE" 2>/dev/null | tr -d "'\"" || true)
+}
+
 # A repository may declare, in .harness/checkpoints.yml, the checkpoints that
 # skills ship and that must run against it. The declaration is only worth
 # anything if something executes it: an unread declaration reads as enforcement
@@ -347,15 +413,28 @@ check_shipped_checkpoints() {
     local decl=".harness/checkpoints.yml"
     local runner="run-shipped-checkpoints"
     local wired=false
+    local -a files=()
 
+    # The same files check_ci_workflow reads: on GitLab the root config plus
+    # its include: local files, on Forgejo/Gitea both workflow directories.
     if [[ "$PLATFORM" == "$GITLAB" ]]; then
-        [[ -f "$GITLAB_CI_FILE" ]] && grep -q "$runner" "$GITLAB_CI_FILE" && wired=true
+        mapfile -t files < <(gitlab_ci_files)
     else
-        local dir=".github/workflows"
-        [[ "$PLATFORM" == "$FORGEJO" ]] && dir=".forgejo/workflows"
-        if [[ -d "$dir" ]] && grep -rq "$runner" "$dir" 2>/dev/null; then
-            wired=true
-        fi
+        local -a dirs=(".github/workflows")
+        [[ "$PLATFORM" == "$FORGEJO" ]] && dirs=(".forgejo/workflows" ".gitea/workflows")
+        local dir
+        for dir in "${dirs[@]}"; do
+            [[ -d "$dir" ]] || continue
+            mapfile -t -O "${#files[@]}" files < <(find "$dir" -type f | sort)
+        done
+    fi
+    # A comment that names the runner does not run it. YAML and the shell
+    # both start a comment with `#` at the start of a line or after a blank.
+    # The process substitution keeps sed's SIGPIPE, when grep -q stops
+    # reading early, out of the pipefail status.
+    if (( ${#files[@]} > 0 )) \
+        && grep -q "$runner" < <(sed -E 's/(^|[[:space:]])#.*$//' "${files[@]}"); then
+        wired=true
     fi
 
     if [[ -f "$decl" ]]; then
@@ -375,42 +454,13 @@ check_ci_workflow() {
     if [[ "$PLATFORM" == "$GITLAB" ]]; then
         if [[ -f "$GITLAB_CI_FILE" ]]; then
             # Search root file and all include:local files for harness job
-            local found_harness=false
-            if grep -qE "harness-verify|verify-harness" "$GITLAB_CI_FILE"; then
-                found_harness=true
-            else
-                # Check files referenced via include:local (supports globs).
-                # Portable parser using sed/awk — handles common GitLab CI forms:
-                #   include: { local: 'path' }
-                #   include:
-                #     - local: 'path'
-                #   include:
-                #     - local:
-                #         - path1
-                #         - path2
-                # Skips PCRE (-P) and lookaround for BSD/macOS grep portability.
-                while IFS= read -r inc_pattern; do
-                    [[ -z "$inc_pattern" ]] && continue
-                    # shellcheck disable=SC2086
-                    for inc_file in $inc_pattern; do
-                        if [[ -f "$inc_file" ]] && grep -qE "harness-verify|verify-harness" "$inc_file"; then
-                            found_harness=true
-                            break 2
-                        fi
-                    done
-                done < <(awk '
-                    /^[[:space:]]*-?[[:space:]]*local:[[:space:]]*\[/ {
-                        # inline list form: local: [a.yml, b.yml]
-                        s=$0; sub(/.*local:[[:space:]]*\[/,"",s); sub(/\].*/,"",s);
-                        n=split(s, a, /[[:space:]]*,[[:space:]]*/);
-                        for (i=1;i<=n;i++) print a[i]; next
-                    }
-                    /^[[:space:]]*-?[[:space:]]*local:[[:space:]]*[^[:space:]\[]/ {
-                        # scalar form: local: path or - local: path
-                        s=$0; sub(/.*local:[[:space:]]*/,"",s); print s; next
-                    }
-                ' "$GITLAB_CI_FILE" 2>/dev/null | tr -d "'\"" || true)
-            fi
+            local found_harness=false ci_file
+            while IFS= read -r ci_file; do
+                if grep -qE "harness-verify|verify-harness" "$ci_file"; then
+                    found_harness=true
+                    break
+                fi
+            done < <(gitlab_ci_files)
             if [[ "$found_harness" == true ]]; then
                 pass 2 "CI harness job found in GitLab CI config"
             else
@@ -470,29 +520,98 @@ check_hooks_autosetup() {
 
     # captainhook/hook-installer is a composer plugin: enabling it under
     # config.allow-plugins activates the hooks on `composer install` and leaves
-    # no post-install-cmd behind. Same test as checkpoint AH-21: the quoted
-    # package name as a key with the value true, so `: false`, a version
-    # constraint or the name inside another string does not count.
-    if [[ -f "$COMPOSER_JSON" ]] \
-        && grep -qE '"captainhook/hook-installer" *: *true' "$COMPOSER_JSON"; then
-        found=true
-        via="captainhook/hook-installer (composer plugin)"
+    # no post-install-cmd behind. Same test as checkpoint AH-21.
+    local hook_installer=1
+    if [[ -f "$COMPOSER_JSON" ]]; then
+        hook_installer=0
+        composer_hook_installer_enabled || hook_installer=$?
+        if (( hook_installer == 0 )); then
+            found=true
+            via="captainhook/hook-installer (composer plugin)"
+        fi
     fi
 
     if [[ "$found" == true ]]; then
         pass 3 "Git hooks auto-setup via ${via}"
+    elif (( hook_installer == 2 )); then
+        warn 3 "Git hooks auto-setup not verifiable: composer.json names captainhook/hook-installer, but it could not be read as JSON (needs jq, php or python3, and valid JSON)" "$COMPOSER_JSON"
     else
         warn 3 "No git hooks auto-setup detected (.envrc hooksPath, .husky/, a composer plugin installer, or composer.json post-install-cmd)"
     fi
 }
 
+# Does composer.json enable and require captainhook/hook-installer?
+# Returns 0 when config.allow-plugins permits the plugin (its own entry is
+# true, or allow-plugins as a whole is true) AND require or require-dev lists
+# the package; the permission alone installs nothing. Returns 1 when it does
+# not, and 2 when that cannot be decided: no JSON parser, or invalid JSON.
+# The file is read as JSON, not grepped: a text match accepted `true` under
+# `extra` and missed a key and value on separate lines.
+# jq is optional (see the header), so php and python3 stand in for it. Only
+# when no parser can read the file does a text search decide between 1 and 2:
+# a file that never names the package has no plugin to verify.
+composer_hook_installer_enabled() {
+    local pkg="captainhook/hook-installer" rc=0
+    if command -v jq >/dev/null 2>&1; then
+        jq -e --arg p "$pkg" '
+            (if type == "object" then . else {} end) as $j
+            | ($j.config | if type == "object" then .["allow-plugins"] else null end) as $a
+            | ($a == true or (($a | type) == "object" and $a[$p] == true))
+              and ([$j.require, $j["require-dev"]] | any(type == "object" and has($p)))
+        ' "$COMPOSER_JSON" >/dev/null 2>&1 || rc=$?
+    elif command -v php >/dev/null 2>&1; then
+        # shellcheck disable=SC2016  # PHP variables, not shell ones
+        php -r '
+            $j = json_decode((string) file_get_contents($argv[1]), true);
+            if (json_last_error() !== JSON_ERROR_NONE) { exit(2); }
+            $p = $argv[2];
+            $c = is_array($j) && is_array($j["config"] ?? null) ? $j["config"] : [];
+            $a = array_key_exists("allow-plugins", $c) ? $c["allow-plugins"] : null;
+            $allowed = $a === true || (is_array($a) && ($a[$p] ?? null) === true);
+            $required = false;
+            foreach (["require", "require-dev"] as $k) {
+                if (is_array($j) && is_array($j[$k] ?? null) && array_key_exists($p, $j[$k])) { $required = true; }
+            }
+            exit($allowed && $required ? 0 : 1);
+        ' "$COMPOSER_JSON" "$pkg" >/dev/null 2>&1 || rc=$?
+    elif command -v python3 >/dev/null 2>&1; then
+        # -I (isolated): the working directory is the assessed repository, and
+        # without it `import json` would load a json.py placed there.
+        python3 -I -c '
+import json, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as fh:
+        j = json.load(fh)
+except (OSError, ValueError):
+    sys.exit(2)
+p = sys.argv[2]
+j = j if isinstance(j, dict) else {}
+c = j.get("config") if isinstance(j.get("config"), dict) else {}
+a = c.get("allow-plugins")
+allowed = a is True or (isinstance(a, dict) and a.get(p) is True)
+required = any(isinstance(j.get(k), dict) and p in j[k] for k in ("require", "require-dev"))
+sys.exit(0 if allowed and required else 1)
+' "$COMPOSER_JSON" "$pkg" >/dev/null 2>&1 || rc=$?
+    else
+        rc=2
+    fi
+    (( rc <= 1 )) && return "$rc"
+    # JSON may escape the slash, so both spellings name the package.
+    grep -qE 'captainhook\\?/hook-installer' "$COMPOSER_JSON" && return 2
+    return 1
+}
+
 check_pr_template() {
     if [[ "$PLATFORM" == "$FORGEJO" ]]; then
-        # Forgejo/Gitea honour PR templates under .forgejo/, .gitea/ or .github/
+        # Forgejo/Gitea honour PR templates under .forgejo/, .gitea/ or .github/,
+        # in either spelling (https://forgejo.org/docs/latest/user/issue-pull-request-templates/,
+        # https://docs.gitea.com/usage/issue-pull-request-templates). Gitea also
+        # reads a template at the repository root; the Forgejo page names only
+        # the directories, so a root template is not counted for this platform.
         local f
         for f in .forgejo/pull_request_template.md .gitea/pull_request_template.md \
                  .forgejo/PULL_REQUEST_TEMPLATE.md .gitea/PULL_REQUEST_TEMPLATE.md \
-                 .github/pull_request_template.md; do
+                 .github/pull_request_template.md .github/PULL_REQUEST_TEMPLATE.md; do
             if [[ -f "$f" ]]; then
                 pass 3 "PR template exists ($f)"
                 return
