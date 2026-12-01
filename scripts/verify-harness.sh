@@ -385,7 +385,9 @@ gitlab_ci_files() {
         [[ -z "$inc_pattern" ]] && continue
         # shellcheck disable=SC2086  # word splitting and globbing are the point
         for inc_file in $inc_pattern; do
-            [[ -f "$inc_file" ]] && printf '%s\n' "$inc_file"
+            # `./` keeps a name such as `-i` from reading as an option to
+            # the sed and grep calls that receive it.
+            [[ -f "$inc_file" ]] && printf './%s\n' "$inc_file"
         done
     done < <(awk '
         { line = $0; sub(/[[:space:]]+#.*/, "", line) }
@@ -433,7 +435,7 @@ check_shipped_checkpoints() {
     # The process substitution keeps sed's SIGPIPE, when grep -q stops
     # reading early, out of the pipefail status.
     if (( ${#files[@]} > 0 )) \
-        && grep -q "$runner" < <(sed -E 's/(^|[[:space:]])#.*$//' "${files[@]}"); then
+        && grep -q "$runner" < <(sed -E 's/(^|[[:space:]])#.*$//' -- "${files[@]}"); then
         wired=true
     fi
 
@@ -456,7 +458,7 @@ check_ci_workflow() {
             # Search root file and all include:local files for harness job
             local found_harness=false ci_file
             while IFS= read -r ci_file; do
-                if grep -qE "harness-verify|verify-harness" "$ci_file"; then
+                if grep -qE "harness-verify|verify-harness" -- "$ci_file"; then
                     found_harness=true
                     break
                 fi
@@ -540,40 +542,97 @@ check_hooks_autosetup() {
     fi
 }
 
-# Does composer.json enable and require captainhook/hook-installer?
+# Does composer install the captainhook/hook-installer plugin and let it run?
 # Returns 0 when config.allow-plugins permits the plugin (its own entry is
-# true, or allow-plugins as a whole is true) AND require or require-dev lists
-# the package; the permission alone installs nothing. Returns 1 when it does
-# not, and 2 when that cannot be decided: no JSON parser, or invalid JSON.
-# The file is read as JSON, not grepped: a text match accepted `true` under
-# `extra` and missed a key and value on separate lines.
-# jq is optional (see the header), so php and python3 stand in for it. Only
-# when no parser can read the file does a text search decide between 1 and 2:
-# a file that never names the package has no plugin to verify.
+# true, or allow-plugins as a whole is true), unless an installed-package list
+# exists and does not contain it: composer.lock (packages, packages-dev) or
+# <vendor-dir>/composer/installed.json (config.vendor-dir, default vendor).
+# Without such a list the permission counts: the plugin is usually required
+# transitively (TYPO3 extensions get it through netresearch/typo3-ci-workflows
+# and commit no composer.lock), so a direct require entry is not asked for.
+# A list that exists but cannot be read is no proof of installation: 1.
+# Returns 1 when the plugin is not permitted or a list lacks it, and 2 when
+# composer.json cannot be read (no JSON parser, or invalid JSON) and names the
+# package. The files are read as JSON, not grepped: a text match accepted
+# `true` under `extra` and missed a key and value on separate lines.
 composer_hook_installer_enabled() {
-    local pkg="captainhook/hook-installer" rc=0
+    local vendor="" rc=0 list
+    vendor=$(composer_json_query composer "$COMPOSER_JSON") || rc=$?
+    if (( rc == 1 )); then
+        return 1
+    elif (( rc > 1 )); then
+        # JSON may escape the slash, so both spellings name the package.
+        grep -qE 'captainhook\\?/hook-installer' "$COMPOSER_JSON" && return 2
+        return 1
+    fi
+    # vendor-dir comes from the assessed repository. One that starts with `-`
+    # or `/` or contains `..` points outside the repository or reads as an
+    # option, so it is treated as having no installed.json.
+    local -a lists=(./composer.lock)
+    case "$vendor" in
+        -* | /* | *..*) ;;
+        *) lists+=("./${vendor%/}/composer/installed.json") ;;
+    esac
+    for list in "${lists[@]}"; do
+        [[ -f "$list" ]] || continue
+        composer_json_query list "$list" >/dev/null || return 1
+    done
+    return 0
+}
+
+# composer_json_query <composer|list> <file>
+# composer: prints config.vendor-dir (default vendor) and returns 0 when
+#   config.allow-plugins permits captainhook/hook-installer, else returns 1.
+# list: returns 0 when the installed-package list (composer.lock, or
+#   installed.json as a top-level array or {"packages": [...]}) names the
+#   package, else 1.
+# Returns 2 when the file cannot be read as JSON or no parser exists.
+# jq is optional (see the header), so php and python3 stand in for it.
+composer_json_query() {
+    local mode="$1" file="$2" pkg="captainhook/hook-installer" rc=0
     if command -v jq >/dev/null 2>&1; then
-        jq -e --arg p "$pkg" '
-            (if type == "object" then . else {} end) as $j
-            | ($j.config | if type == "object" then .["allow-plugins"] else null end) as $a
-            | ($a == true or (($a | type) == "object" and $a[$p] == true))
-              and ([$j.require, $j["require-dev"]] | any(type == "object" and has($p)))
-        ' "$COMPOSER_JSON" >/dev/null 2>&1 || rc=$?
+        jq -er --arg p "$pkg" --arg m "$mode" '
+            if $m == "composer" then
+                (if type == "object" then . else {} end) as $j
+                | ($j.config | if type == "object" then . else {} end) as $c
+                | $c["allow-plugins"] as $a
+                | if $a == true or (($a | type) == "object" and $a[$p] == true)
+                  then ($c["vendor-dir"] | if type == "string" and . != "" then . else "vendor" end)
+                  else false end
+            else
+                (if type == "array" then .
+                 elif type == "object" then ([.packages, .["packages-dev"]] | map(arrays) | add // [])
+                 else [] end)
+                | any(.[]; type == "object" and .name == $p)
+            end
+        ' "$file" 2>/dev/null || rc=$?
     elif command -v php >/dev/null 2>&1; then
         # shellcheck disable=SC2016  # PHP variables, not shell ones
         php -r '
-            $j = json_decode((string) file_get_contents($argv[1]), true);
+            $d = json_decode((string) file_get_contents($argv[1]), true);
             if (json_last_error() !== JSON_ERROR_NONE) { exit(2); }
             $p = $argv[2];
-            $c = is_array($j) && is_array($j["config"] ?? null) ? $j["config"] : [];
-            $a = array_key_exists("allow-plugins", $c) ? $c["allow-plugins"] : null;
-            $allowed = $a === true || (is_array($a) && ($a[$p] ?? null) === true);
-            $required = false;
-            foreach (["require", "require-dev"] as $k) {
-                if (is_array($j) && is_array($j[$k] ?? null) && array_key_exists($p, $j[$k])) { $required = true; }
+            if ($argv[3] === "composer") {
+                $c = is_array($d) && is_array($d["config"] ?? null) ? $d["config"] : [];
+                $a = array_key_exists("allow-plugins", $c) ? $c["allow-plugins"] : null;
+                if (!($a === true || (is_array($a) && ($a[$p] ?? null) === true))) { exit(1); }
+                $v = $c["vendor-dir"] ?? null;
+                echo is_string($v) && $v !== "" ? $v : "vendor", "\n";
+                exit(0);
             }
-            exit($allowed && $required ? 0 : 1);
-        ' "$COMPOSER_JSON" "$pkg" >/dev/null 2>&1 || rc=$?
+            $pk = [];
+            if (is_array($d) && ($d === [] || array_keys($d) === range(0, count($d) - 1))) {
+                $pk = $d;
+            } elseif (is_array($d)) {
+                foreach (["packages", "packages-dev"] as $k) {
+                    if (is_array($d[$k] ?? null)) { $pk = array_merge($pk, $d[$k]); }
+                }
+            }
+            foreach ($pk as $e) {
+                if (is_array($e) && ($e["name"] ?? null) === $p) { exit(0); }
+            }
+            exit(1);
+        ' -- "$file" "$pkg" "$mode" 2>/dev/null || rc=$?
     elif command -v python3 >/dev/null 2>&1; then
         # -I (isolated): the working directory is the assessed repository, and
         # without it `import json` would load a json.py placed there.
@@ -581,24 +640,31 @@ composer_hook_installer_enabled() {
 import json, sys
 try:
     with open(sys.argv[1], encoding="utf-8") as fh:
-        j = json.load(fh)
+        d = json.load(fh)
 except (OSError, ValueError):
     sys.exit(2)
-p = sys.argv[2]
-j = j if isinstance(j, dict) else {}
-c = j.get("config") if isinstance(j.get("config"), dict) else {}
-a = c.get("allow-plugins")
-allowed = a is True or (isinstance(a, dict) and a.get(p) is True)
-required = any(isinstance(j.get(k), dict) and p in j[k] for k in ("require", "require-dev"))
-sys.exit(0 if allowed and required else 1)
-' "$COMPOSER_JSON" "$pkg" >/dev/null 2>&1 || rc=$?
+p, mode = sys.argv[2], sys.argv[3]
+if mode == "composer":
+    c = d.get("config") if isinstance(d, dict) and isinstance(d.get("config"), dict) else {}
+    a = c.get("allow-plugins")
+    if not (a is True or (isinstance(a, dict) and a.get(p) is True)):
+        sys.exit(1)
+    v = c.get("vendor-dir")
+    print(v if isinstance(v, str) and v else "vendor")
+    sys.exit(0)
+if isinstance(d, list):
+    pk = d
+elif isinstance(d, dict):
+    pk = [e for k in ("packages", "packages-dev") if isinstance(d.get(k), list) for e in d[k]]
+else:
+    pk = []
+sys.exit(0 if any(isinstance(e, dict) and e.get("name") == p for e in pk) else 1)
+' "$file" "$pkg" "$mode" 2>/dev/null || rc=$?
     else
-        rc=2
+        return 2
     fi
     (( rc <= 1 )) && return "$rc"
-    # JSON may escape the slash, so both spellings name the package.
-    grep -qE 'captainhook\\?/hook-installer' "$COMPOSER_JSON" && return 2
-    return 1
+    return 2
 }
 
 check_pr_template() {
