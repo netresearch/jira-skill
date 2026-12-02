@@ -1,0 +1,1 @@
+- Document the measured trade-offs and reconsideration criteria for Jira command output formats.

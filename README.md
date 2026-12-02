@@ -304,6 +304,8 @@ uv run scripts/core/jira-issue.py get PROJ-123
 
 ## Governance and policies
 
+The [output format decision records](docs/ARCHITECTURE.md#output-format-decision-records) cover search, comments, worklogs, syntax validation and QA evidence.
+
 This repository follows the Netresearch organisation policies:
 
 - [Governance](https://github.com/netresearch/.github/blob/main/GOVERNANCE.md): ownership, roles, how decisions are made and disputes resolved, and continuity.
