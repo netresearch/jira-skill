@@ -67,7 +67,7 @@ Direct multipage reading favored the prototype when the answer required every li
 
 **Decision.** Keep the existing comment-list response for issue discussion. Defer replacing bodies with an ID, timestamp and short preview followed by a detail lookup.
 
-**Evidence.** The native task required the latest visible comment verbatim. Eight of eight answers were exact in each arm. The preview cut captured tool output from 7,537 to 2,756 tokens. Fetches rose from nine to 16, and task totals rose from 63,119 to 76,175 (+20.7%). Archive-shaped cases cost 4.0% more and small controls 44.2% more with previews. A short preview can identify a comment while leaving its correction or decision in the omitted text.
+**Evidence.** The native task required the latest visible comment verbatim. Eight of eight answers were exact in each arm. The preview cut captured tool output from 7,537 to 2,756 tokens. Model tool calls rose from nine to 16, and task totals rose from 63,119 to 76,175 (+20.7%). Archive-shaped cases cost 4.0% more and small controls 44.2% more with previews. A short preview can identify a comment while leaving its correction or decision in the omitted text.
 
 **Revisit when** observed long discussions can usually be resolved from metadata or a preview. Test that workload alongside cases with a late correction and partial pages. Count every detail read and require the exact requested body and correct page interpretation at a lower cost per correct answer.
 
@@ -77,7 +77,7 @@ Direct multipage reading favored the prototype when the answer required every li
 
 **Decision.** Keep the existing worklog listing. Defer returning only a seconds total and per-entry IDs, issue keys and seconds with separately fetched descriptions.
 
-**Evidence.** The native tasks required exact durations and the requested detail. Captured tool output fell from 20,478 to 2,668 tokens, but fetches rose from eight to 17. Both arms answered 8/8 correctly. Total model use rose from 76,438 to 81,001 (+6.0%). The archive-shaped cases benefited (−13.3%), while the smaller controls cost 43.6% more. The study found no original task that supplied the detail ID in advance, an assumption that made targeted retrieval easier in the experiment.
+**Evidence.** The native tasks required exact durations and the requested detail. Captured tool output fell from 20,478 to 2,668 tokens. Model tool calls rose from eight to 17, including one additional helper call in the compact arm. Both arms answered 8/8 correctly. Total model use rose from 76,438 to 81,001 (+6.0%). The archive-shaped cases benefited (−13.3%), while the smaller controls cost 43.6% more. The study found no original task that supplied the detail ID in advance, an assumption that made targeted retrieval easier in the experiment.
 
 **Revisit when** actual requests establish a repeatable totals-only workload or reliably identify the entry needing detail. Compare it with the existing listing on small and large cases, including the cost of discovering an ID. Check exact seconds, per-issue totals where requested, and verbatim details.
 
@@ -99,7 +99,7 @@ Direct multipage reading favored the prototype when the answer required every li
 
 **Evidence.** Across ten current snapshots, ordinary output fell from 29,053 to 28,936 tokens and peer output from 47,103 to 46,759. Ten observed QA commands redirected text to files. Replaying seven whole-file reads and two filtered reads on the later snapshots reduced 33,789 tool tokens to 33,732. Both filters returned identical text.
 
-On synthetic evidence extraction, totals per exact answer rose from 2,637 (7/8 exact) to 3,209 (6/8). In a separate native test the model ran the unchanged peer wrapper against frozen text and read its output file. Four attempts per arm used eight tool calls each. Tool output fell from 884 to 828 tokens, while total model use rose from 32,384 to 32,534. Strict answer format passed in 2/4 and 0/4. Separate diagnostics found a correct reason combined with the verdict in the reason field. The original failing answers were unavailable for retrospective classification.
+On synthetic evidence extraction, totals per exact answer rose from 2,637 (7/8 exact) to 3,209 (6/8). In a separate native test the model ran the unchanged peer wrapper against frozen text and read its output file. Each attempt used two tool calls, for a total of eight across four attempts per format. Tool output fell from 884 to 828 tokens, while total model use rose from 32,384 to 32,534. Two of four answers met the strict schema with the original text. None of four met it with line references. Separate diagnostics found a correct reason combined with the verdict in the reason field. The original failing answers were unavailable for retrospective classification.
 
 **Revisit when** observed file selections contain substantial repeated text. Compare the same offsets and filters, including reads that omit the first occurrence. Require cheaper exact answers covering the verdict, signal names, reason, handover, links and independent verification state.
 
