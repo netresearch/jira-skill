@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# SPDX-FileCopyrightText: Netresearch DTT GmbH
+# SPDX-FileCopyrightText: Lufox Digital GmbH
 name: OpenSSF Scorecard
 
 # Closes the skill-repo security gap: supply-chain posture scoring (branch
