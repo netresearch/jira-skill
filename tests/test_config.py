@@ -578,3 +578,49 @@ class TestLoadStatusSets:
             monkeypatch.delenv(var, raising=False)
         sets = load_status_sets(profile="nonexistent")
         assert sets["qa"] == frozenset(qa_def)
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Tests: load_claim_exempt_issue_types() — issue types the claim hint skips
+# ═══════════════════════════════════════════════════════════════════════════════
+
+
+class TestLoadClaimExemptIssueTypes:
+    """Resolves like a status set: profile field → env var → built-in default."""
+
+    def test_default_is_the_bootstrap_issue_type(self, monkeypatch):
+        from lib.config import BOOTSTRAP_ISSUE_TYPE, DEFAULT_CLAIM_EXEMPT_ISSUE_TYPES, load_claim_exempt_issue_types
+
+        monkeypatch.setattr("lib.config.PROFILES_FILE", Path("/nonexistent"))
+        assert BOOTSTRAP_ISSUE_TYPE in DEFAULT_CLAIM_EXEMPT_ISSUE_TYPES
+        assert load_claim_exempt_issue_types() == frozenset(DEFAULT_CLAIM_EXEMPT_ISSUE_TYPES)
+
+    def test_env_var_replaces_the_default(self, monkeypatch):
+        from lib.config import load_claim_exempt_issue_types
+
+        monkeypatch.setattr("lib.config.PROFILES_FILE", Path("/nonexistent"))
+        monkeypatch.setenv("JIRA_CLAIM_EXEMPT_ISSUE_TYPES", " Config Hub ,Epic,")
+        assert load_claim_exempt_issue_types() == frozenset({"Config Hub", "Epic"})
+
+    def test_profile_field_beats_env_var(self, tmp_path, monkeypatch):
+        from lib.config import load_claim_exempt_issue_types
+
+        profiles_file = tmp_path / "profiles.json"
+        profiles_file.write_text(
+            json.dumps(
+                {
+                    "default": "p1",
+                    "profiles": {
+                        "p1": {
+                            "url": "https://jira.example.com",
+                            "auth": "pat",
+                            "token": "t",
+                            "claim_exempt_issue_types": ["ProfileType"],
+                        }
+                    },
+                }
+            )
+        )
+        monkeypatch.setattr("lib.config.PROFILES_FILE", profiles_file)
+        monkeypatch.setenv("JIRA_CLAIM_EXEMPT_ISSUE_TYPES", "EnvType")
+        assert load_claim_exempt_issue_types(profile="p1") == frozenset({"ProfileType"})

@@ -1,0 +1,1 @@
+- The `(!) ticket is "Open" while you work on it: claim it` hint and the "not claimed" warning before `jira-comment.py add` no longer fire on the config-hub issue `jira-create.py project --bootstrap-issues` creates (type "Issue Number One"). Exempt issue types are configurable via the profile field `claim_exempt_issue_types` or `JIRA_CLAIM_EXEMPT_ISSUE_TYPES` (#356)
