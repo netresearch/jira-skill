@@ -208,7 +208,7 @@ JIRA_RESOLVED_STATUS_NAMES="Done,Cancelled"
 JIRA_CLAIM_EXEMPT_ISSUE_TYPES="Issue Number One,Config"
 ```
 
-`claim_exempt_issue_types` lists issue types that never get the `(!) ... claim it` hint after a write or the "not claimed" warning before `jira-comment.py add`. The default is `Issue Number One`, the type of the config-hub issue `jira-create.py project --bootstrap-issues` creates. A list you set replaces the default, so name that type too if you keep it. Names match exactly. The `work` claim notice ignores this list: calling `work` means you are working on the ticket.
+`claim_exempt_issue_types` lists issue types that never get the `(!) ... claim it` or `(!) ticket is assigned to X, not to you` hint after a write, or the "not claimed" warning before `jira-comment.py add`. The time and resolution hints still apply. The default is `Issue Number One`, the type of the bootstrap issue `jira-create.py project --bootstrap-issues` creates, which carries settings and is never worked on. If that type is missing from the scheme, `jira-create.py` falls back to Task, and that issue is not exempt. A list you set replaces the default, so name that type too if you keep it. Names match exactly. The `work` claim notice ignores this list: calling `work` means you are working on the ticket.
 
 ## Output formats
 

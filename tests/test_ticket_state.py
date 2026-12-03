@@ -406,12 +406,29 @@ class TestClaimExemptIssueTypes:
         hints = ticket_hints(_fields(issuetype="issue number one"), "jdoe", writing=True, exempt_types=exempt)
         assert CLAIM_HINT in hints
 
-    def test_other_hints_still_fire_on_an_exempt_type(self):
+    def test_only_time_and_resolution_hints_fire_on_an_exempt_type(self):
         fields = _fields(issuetype="Issue Number One", assignee={"name": "other"}, spent=7200, estimate=3600)
         hints = ticket_hints(fields, "jdoe", writing=True, exempt_types=frozenset({"Issue Number One"}))
         assert CLAIM_HINT not in hints
-        assert "ticket is assigned to other, not to you" in hints
+        assert "ticket is assigned to other, not to you" not in hints
         assert "logged time 2h exceeds the estimate 1h" in hints
+
+    def test_resolution_hint_still_fires_on_an_exempt_type(self):
+        fields = _fields(issuetype="Issue Number One", status="Open", category="new", resolution="Fixed")
+        hints = ticket_hints(fields, "jdoe", writing=True, exempt_types=frozenset({"Issue Number One"}))
+        assert hints == ['ticket carries resolution "Fixed" but is "Open"']
+
+    def test_lead_assigned_bootstrap_issue_has_no_assignee_hint(self, capsys):
+        fields = _fields(issuetype="Issue Number One", assignee={"name": "lead", "displayName": "Project Lead"})
+        print_ticket_state(_client(fields, key="PROJ-1"), "PROJ-1", {})
+        err = capsys.readouterr().err
+        assert "assignee: lead" in err
+        assert "(!)" not in err
+
+    def test_foreign_assignee_hint_stays_for_other_types(self):
+        fields = _fields(status="In Progress", category="indeterminate", assignee={"name": "other"})
+        hints = ticket_hints(fields, "jdoe", writing=True, exempt_types=frozenset({"Issue Number One"}))
+        assert hints == ["ticket is assigned to other, not to you"]
 
     def test_print_block_skips_the_hint_for_the_bootstrap_type(self, capsys):
         print_ticket_state(_client(_fields(issuetype="Issue Number One"), key="PROJ-1"), "PROJ-1", {})

@@ -16,9 +16,10 @@ alone. ``--quiet`` gets nothing. It never fails the command: a lookup error
 costs one line or an ``error`` field. ``JIRA_TICKET_STATE=0`` turns it off.
 
 Issue types in ``claim_exempt_issue_types`` (profile field) or
-``JIRA_CLAIM_EXEMPT_ISSUE_TYPES`` (env var) never get the claim hint or the
-claim warning before a comment: by default the config-hub issue type that
-``jira-create.py project --bootstrap-issues`` creates, which is never worked on.
+``JIRA_CLAIM_EXEMPT_ISSUE_TYPES`` (env var) never get the claim hint, the
+foreign-assignee hint or the claim warning before a comment: by default the
+type of the bootstrap issue ``jira-create.py project --bootstrap-issues``
+creates, which carries settings and is never worked on.
 """
 
 import os
@@ -58,7 +59,7 @@ def _duration(seconds) -> str:
 
 
 def _is_exempt(fields: dict, exempt_types: frozenset[str]) -> bool:
-    """Whether the ticket's issue type is one nobody claims (e.g. a config hub)."""
+    """Whether the ticket's issue type is one nobody claims (e.g. the bootstrap issue)."""
     return (fields.get("issuetype") or {}).get("name") in exempt_types
 
 
@@ -86,7 +87,9 @@ def _workflow_hints(fields: dict, me: str | None, writing: bool, exempt_types: f
     # waiting for the team pool by design, and Open is covered by the claim hint.
     if writing and assignee is None and status_name.lower() == "in progress":
         hints.append("ticket is unassigned while you work on it: assign it")
-    if writing and assignee and me and assignee != me and not done:
+    # The bootstrap issue is assigned to the project lead; anyone else editing
+    # its settings is not taking over someone's work.
+    if writing and assignee and me and assignee != me and not done and not _is_exempt(fields, exempt_types):
         hints.append(f"ticket is assigned to {_user_label(fields.get('assignee'))}, not to you")
     if writing and done:
         hints.append(f'ticket is already "{status_name}": reopen it if the work continues')

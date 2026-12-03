@@ -496,7 +496,7 @@ def load_status_sets(
 # Issue types the claim hint skips
 # ═══════════════════════════════════════════════════════════════════════════════
 
-# The issue type of the config-hub issue ``jira-create.py project
+# The issue type of the bootstrap issue ``jira-create.py project
 # --bootstrap-issues`` creates as KEY-1. It carries project settings and is
 # never worked on, so a "claim it" hint after editing it is noise.
 BOOTSTRAP_ISSUE_TYPE = "Issue Number One"
