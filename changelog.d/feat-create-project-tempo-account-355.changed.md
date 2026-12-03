@@ -1,0 +1,1 @@
+- `jira-create.py project --copy-roles` prints every source role member in the real run, marked `+ added`, `= already present` or `x failed`, and the dry run lists one member per line, so dry run and result can be compared line by line. Before, the real run silently skipped members already present ([#355](https://github.com/netresearch/jira-skill/issues/355))
