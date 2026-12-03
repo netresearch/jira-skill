@@ -373,7 +373,7 @@ class TestWithTicketState:
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
-# Claim-exempt issue types: the config-hub issue is never worked on (#356)
+# Claim-exempt issue types: the bootstrap issue is never worked on (#356)
 # ═══════════════════════════════════════════════════════════════════════════════
 
 CLAIM_HINT = 'ticket is "Open" while you work on it: claim it (assign + start work)'
