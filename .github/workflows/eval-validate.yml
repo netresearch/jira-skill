@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-# SPDX-FileCopyrightText: Netresearch DTT GmbH
+# SPDX-FileCopyrightText: Lufox Digital GmbH
 name: Eval Validation
 
 # Runs the skill's eval suite via the skill-repo-skill reusable. The reusable

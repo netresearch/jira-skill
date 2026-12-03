@@ -3,13 +3,13 @@
   "replace": {
     "netresearch/agent-jira-skill": "self.version"
   },
-  "description": "Netresearch AI skill for Jira API operations and wiki markup syntax",
+  "description": "Lufox AI skill for Jira API operations and wiki markup syntax",
   "type": "ai-agent-skill",
   "license": "(MIT AND CC-BY-SA-4.0)",
   "authors": [
     {
-      "name": "Netresearch DTT GmbH",
-      "homepage": "https://www.netresearch.de/",
+      "name": "Lufox Digital GmbH",
+      "homepage": "https://www.lufox.de/",
       "role": "Manufacturer"
     }
   ],

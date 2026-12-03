@@ -1,6 +1,6 @@
 <!-- Managed by agent: keep sections & order; edit content, not structure. Last updated: 2025-12-12 -->
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
-<!-- SPDX-FileCopyrightText: Netresearch DTT GmbH -->
+<!-- SPDX-FileCopyrightText: Lufox Digital GmbH -->
 
 # AGENTS.md — jira-communication
 

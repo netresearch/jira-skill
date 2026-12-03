@@ -1,5 +1,5 @@
 <!-- SPDX-License-Identifier: CC-BY-SA-4.0 -->
-<!-- SPDX-FileCopyrightText: Netresearch DTT GmbH -->
+<!-- SPDX-FileCopyrightText: Lufox Digital GmbH -->
 
 # Jira Integration Plugin for Claude Code
 
@@ -42,7 +42,7 @@ The skills contained in this plugin follow the [Agent Skills open standard](http
 
 ### Marketplace (Recommended)
 
-Add the [Netresearch marketplace](https://github.com/netresearch/claude-code-marketplace) once, then browse and install skills:
+Add the [Lufox marketplace](https://github.com/netresearch/claude-code-marketplace) once, then browse and install skills:
 
 ```bash
 # Claude Code
@@ -306,7 +306,7 @@ uv run scripts/core/jira-issue.py get PROJ-123
 
 The [output format decision records](docs/ARCHITECTURE.md#output-format-decision-records) cover search, comments, worklogs, syntax validation and QA evidence.
 
-This repository follows the Netresearch organisation policies:
+This repository follows the Lufox organisation policies:
 
 - [Governance](https://github.com/netresearch/.github/blob/main/GOVERNANCE.md): ownership, roles, how decisions are made and disputes resolved, and continuity.
 - [Roadmap](https://github.com/netresearch/.github/blob/main/ROADMAP.md): planned and explicitly excluded work for the coming year.
@@ -327,10 +327,4 @@ Checks that run in this repository:
 
 MIT
 
-## Credits
-
-Developed and maintained by [Netresearch DTT GmbH](https://www.netresearch.de/).
-
----
-
-**Made with ❤️ for Open Source by [Netresearch](https://www.netresearch.de/)**
+Copyright (c) 2025-2026 [Lufox Digital GmbH](https://www.lufox.de/)

@@ -4,8 +4,8 @@
   "version": "5.2.0",
   "description": "Comprehensive Jira integration with auto-detection of issue keys",
   "author": {
-    "name": "Netresearch DTT GmbH",
-    "url": "https://www.netresearch.de/"
+    "name": "Lufox Digital GmbH",
+    "url": "https://www.lufox.de/"
   },
   "repository": "https://github.com/netresearch/jira-skill",
   "license": "(MIT AND CC-BY-SA-4.0)",
