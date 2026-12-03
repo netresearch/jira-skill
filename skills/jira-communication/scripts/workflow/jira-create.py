@@ -347,8 +347,10 @@ def project(
     Shared configuration does not copy the Tempo account link either.
     --tempo-account (numeric id or key) links that account as the new
     project's default account and sets it on the --bootstrap-issues issue,
-    whose Tempo account field is found by its field type. Without it a hint
-    reminds you that no account is linked.
+    whose Tempo account field is found by its field type. The account must
+    be OPEN; an all-digit value is read as an id. --json reports the outcome
+    under "tempoAccount". Without it a hint reminds you that no account is
+    linked.
 
     Examples:
 
@@ -439,9 +441,8 @@ def project(
 
     if ctx.obj["quiet"]:
         print(key)
-    elif ctx.obj["json"]:
-        format_output(result, as_json=True)
-    else:
+    elif not ctx.obj["json"]:
+        # --json is printed at the end, so it can carry the Tempo account outcome.
         success(f"Created project: {key}")
         print(f"  Name: {name}")
         print(f"  Lead: {lead}")
@@ -477,16 +478,35 @@ def project(
                 print(f"  Role members: nothing to copy from {source_project}")
 
     account_failed = False
+    tempo_outcome: dict | None = None
     if account:
-        account_failed = not _link_tempo_account(client, account, key, ctx.obj)
+        linked = _link_tempo_account(client, account, key, ctx.obj)
+        account_failed = not linked
+        tempo_outcome = {
+            "id": account["id"],
+            "key": account["key"],
+            "linked": linked,
+            "default": linked,
+            "bootstrapIssue": None,
+            "bootstrapField": account_field[0] if account_field else None,
+            "bootstrapFieldSet": False,
+        }
 
     if bootstrap_issues:
         issue_key = _create_bootstrap_issues(client, key, ctx.obj)
         if issue_key and account:
-            account_failed |= not _set_bootstrap_account(client, issue_key, account, account_field, ctx.obj)
+            field_state = _set_bootstrap_account(client, issue_key, account, account_field, ctx.obj)
+            account_failed |= field_state == "failed"
+            tempo_outcome["bootstrapIssue"] = issue_key
+            tempo_outcome["bootstrapFieldSet"] = field_state == "set"
 
     if not account and _is_verbose(ctx.obj):
         _warn_no_tempo_account(key)
+
+    if ctx.obj["json"]:
+        payload = dict(result) if isinstance(result, dict) else {"key": key, "result": result}
+        payload["tempoAccount"] = tempo_outcome
+        format_output(payload, as_json=True)
 
     if settings_failed:
         error(f"Project {key} was created, but its category/default assignee could not be set. Set them by hand.")
@@ -662,13 +682,20 @@ _TEMPO_ACCOUNT_FIELD_TYPE = "com.tempoplugin.tempo-accounts:accounts.customfield
 
 def _resolve_tempo_account(client, value: str) -> dict:
     """Resolve a Tempo account by numeric id or key to {id, key, name}. Raises on no match."""
-    path = f"{_TEMPO_ACCOUNT_API}/{value}" if value.isdigit() else f"{_TEMPO_ACCOUNT_API}/key/{value}"
+    path = f"{_TEMPO_ACCOUNT_API}/{value}" if value.isdigit() else f"{_TEMPO_ACCOUNT_API}/key/{value.upper()}"
     try:
         raw = client.get(path)
     except Exception as e:
         raise click.BadParameter(f"could not read Tempo account '{value}': {e}", param_hint="--tempo-account") from e
     if not isinstance(raw, dict) or raw.get("id") is None:
         raise click.BadParameter(f"Tempo account '{value}' not found", param_hint="--tempo-account")
+    # A CLOSED or ARCHIVED account takes no new worklogs, so linking it as default is a mistake.
+    status = str(raw.get("status") or "OPEN").upper()
+    if status != "OPEN":
+        raise click.BadParameter(
+            f"Tempo account '{raw.get('key') or value}' is {status}, only OPEN accounts can be linked",
+            param_hint="--tempo-account",
+        )
     return {"id": int(raw["id"]), "key": raw.get("key") or value, "name": raw.get("name") or ""}
 
 
@@ -719,24 +746,24 @@ def _link_tempo_account(client, account: dict, project_key: str, ctx_obj: dict) 
     return True
 
 
-def _set_bootstrap_account(client, issue_key: str, account: dict, field: tuple[str, str] | None, ctx_obj: dict) -> bool:
-    """Set the Tempo account field of the bootstrap issue. Warns on failure.
+def _set_bootstrap_account(client, issue_key: str, account: dict, field: tuple[str, str] | None, ctx_obj: dict) -> str:
+    """Set the Tempo account field of the bootstrap issue. Returns "set", "no-field" or "failed".
 
     Without a discovered field (already warned about) there is nothing to set;
     Tempo then applies the project's default account, which was just linked.
     """
     if not field:
-        return True
+        return "no-field"
     field_id, field_name = field
     try:
         # Tempo accepts only the bare account id as a string here.
         client.update_issue_field(issue_key, {field_id: str(account["id"])})
     except Exception as e:
         warning(f"Could not set {field_name} ({field_id}) on {issue_key} to {account['key']}: {e}")
-        return False
+        return "failed"
     if _is_verbose(ctx_obj):
         success(f"Set {field_name} on {issue_key} to {account['key']}")
-    return True
+    return "set"
 
 
 if __name__ == "__main__":

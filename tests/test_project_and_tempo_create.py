@@ -617,7 +617,11 @@ def _tempo_client(**attrs):
 
     def fake_get(path, *args, **kwargs):
         if path in ("rest/tempo-accounts/1/account/key/OPSNEWP", "rest/tempo-accounts/1/account/42"):
-            return {"id": 42, "key": "OPSNEWP", "name": "OPS Example", "lead": {"name": "jane.doe"}}
+            return {"id": 42, "key": "OPSNEWP", "name": "OPS Example", "status": "OPEN", "lead": {"name": "jane.doe"}}
+        if path == "rest/tempo-accounts/1/account/key/OLDACC":
+            return {"id": 43, "key": "OLDACC", "name": "Old", "status": "CLOSED"}
+        if path == "rest/tempo-accounts/1/account/44":
+            return {"id": 44, "key": "ARCH", "name": "Archived", "status": "ARCHIVED"}
         raise Exception("Account not found")
 
     mock_client.get.side_effect = fake_get
@@ -690,11 +694,43 @@ class TestProjectTempoAccount:
         assert result.exit_code == 0, result.output
         assert json.loads(result.output)["key"] == "NEWP"
 
-    def test_json_stays_parseable_with_tempo_account(self):
+    def test_json_reports_tempo_outcome(self):
         mock_client = _tempo_client()
-        result = _run(mock_client, ["--json", *_BASE_ARGS, "--tempo-account", "OPSNEWP", "--bootstrap-issues"])
+        result = _run(mock_client, ["--json", *_BASE_ARGS, "--tempo-account", "opsnewp", "--bootstrap-issues"])
         assert result.exit_code == 0, result.output
-        assert json.loads(result.stdout)["key"] == "NEWP"
+        payload = json.loads(result.stdout)
+        assert payload["key"] == "NEWP"
+        assert payload["tempoAccount"] == {
+            "id": 42,
+            "key": "OPSNEWP",
+            "linked": True,
+            "default": True,
+            "bootstrapIssue": "NEWP-1",
+            "bootstrapField": "customfield_99002",
+            "bootstrapFieldSet": True,
+        }
+
+    def test_json_reports_failed_link_and_missing_field(self):
+        mock_client = _tempo_client()
+        mock_client.get_all_fields.return_value = _FIELDS[:1]
+        mock_client.tempo_account_associate_with_jira_project.side_effect = Exception("403")
+        result = _run(mock_client, ["--json", *_BASE_ARGS, "--tempo-account", "OPSNEWP", "--bootstrap-issues"])
+        assert result.exit_code == 1
+        tempo = json.loads(result.stdout)["tempoAccount"]
+        assert tempo["linked"] is False and tempo["default"] is False
+        assert tempo["bootstrapField"] is None and tempo["bootstrapFieldSet"] is False
+
+    def test_json_without_option_has_null_tempo_account(self):
+        result = _run(_tempo_client(), ["--json", *_BASE_ARGS])
+        assert json.loads(result.stdout)["tempoAccount"] is None
+
+    def test_not_open_account_aborts_before_creating(self):
+        for value, status in (("OLDACC", "CLOSED"), ("44", "ARCHIVED")):
+            mock_client = _tempo_client()
+            result = _run(mock_client, [*_BASE_ARGS, "--tempo-account", value])
+            assert result.exit_code == 2, result.output
+            assert f"is {status}, only OPEN accounts can be linked" in result.output
+            mock_client.create_project_from_shared_template.assert_not_called()
 
     def test_failed_link_warns_continues_and_exits_nonzero(self):
         mock_client = _tempo_client()
