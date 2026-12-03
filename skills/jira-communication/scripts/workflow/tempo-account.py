@@ -305,18 +305,23 @@ def _fail(ctx, message: str, exc: Exception) -> None:
 def account_get(ctx, key: str):
     """Show one Tempo account with its customer, category, lead and linked projects.
 
-    KEY: Account key (e.g., OPSNEWP)
+    KEY: Account key (e.g., OPSNEWP, case-insensitive) or numeric account id
+    (e.g., 42). An all-digit value is always treated as an id.
 
     --quiet prints only the numeric account id, which is what
     'account link' expects.
 
-    Example:
+    Examples:
 
       tempo-account account get OPSNEWP
+
+      tempo-account account get 42
     """
     client = ctx.obj["client"]
+    # Tempo keys are upper case; upper-casing matches the case-insensitive list filters.
+    path = f"{_ACCOUNT_API}/{key}" if key.isdigit() else f"{_ACCOUNT_API}/key/{key.upper()}"
     try:
-        raw = client.get(f"{_ACCOUNT_API}/key/{key}")
+        raw = client.get(path)
     except Exception as e:
         _fail(ctx, f"Could not read Tempo account '{key}'", e)
     if not isinstance(raw, dict) or raw.get("id") is None:

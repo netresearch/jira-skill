@@ -56,7 +56,7 @@ class TestAccountGet:
         mc = mock.Mock()
 
         def fake_get(path, *args, **kwargs):
-            if path == "rest/tempo-accounts/1/account/key/OPSNEWP":
+            if path in ("rest/tempo-accounts/1/account/key/OPSNEWP", "rest/tempo-accounts/1/account/42"):
                 return _account(42, "OPSNEWP", customer="NEWP", category="OPS")
             if path == "rest/tempo-accounts/1/account/42/link":
                 return [_link("NEWP", 10101, default=True), _link("OTHER", 10102)]
@@ -91,6 +91,19 @@ class TestAccountGet:
         result = _invoke(self._client(), ["--quiet", "account", "get", "OPSNEWP"])
         assert result.exit_code == 0, result.output
         assert result.output.strip() == "42"
+
+    def test_numeric_value_is_read_as_id(self):
+        mc = self._client()
+        result = _invoke(mc, ["--quiet", "account", "get", "42"])
+        assert result.exit_code == 0, result.output
+        assert result.output.strip() == "42"
+        mc.get.assert_any_call("rest/tempo-accounts/1/account/42")
+
+    def test_key_is_case_insensitive(self):
+        mc = self._client()
+        result = _invoke(mc, ["--quiet", "account", "get", "opsNewp"])
+        assert result.exit_code == 0, result.output
+        mc.get.assert_any_call("rest/tempo-accounts/1/account/key/OPSNEWP")
 
     def test_unknown_key_exits_nonzero(self):
         mc = mock.Mock()

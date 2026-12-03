@@ -78,6 +78,6 @@ uv run ${CLAUDE_SKILL_DIR}/scripts/workflow/tempo-account.py account list --cust
 uv run ${CLAUDE_SKILL_DIR}/scripts/workflow/tempo-account.py customer list --search "Example"
 ```
 
-`account list` skips archived accounts unless `--include-archived` is given. `--customer` and `--project` filter by key and can be combined. All read commands take the global `--json` and `--quiet`; reading needs the Tempo "Browse Accounts" permission only.
+`account get` takes a key (case-insensitive) or a numeric id; an all-digit value is always read as an id. `account list` skips archived accounts unless `--include-archived` is given. `--customer` and `--project` filter by key and can be combined. All read commands take the global `--json` and `--quiet`; reading needs the Tempo "Browse Accounts" permission only.
 
 These exercise Jira Administrator / Tempo Administrator rights on whichever PAT is configured. On Jira Server a PAT carries the full permission set of the user who created it, so there is no separate, narrower credential for this — check before running these against an instance where that scope is not expected.
