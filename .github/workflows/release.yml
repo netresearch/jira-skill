@@ -17,7 +17,7 @@ permissions: {}
 
 jobs:
   release:
-    uses: netresearch/skill-repo-skill/.github/workflows/release.yml@main
+    uses: lufox-digital/skill-repo-skill/.github/workflows/release.yml@main
     permissions:
       contents: write          # release upload
       id-token: write          # OIDC for sigstore (cosign + attest)

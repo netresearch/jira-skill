@@ -17,6 +17,6 @@ permissions: {}
 
 jobs:
   harness-verify:
-    uses: netresearch/skill-repo-skill/.github/workflows/harness-verify.yml@main
+    uses: lufox-digital/skill-repo-skill/.github/workflows/harness-verify.yml@main
     permissions:
       contents: read

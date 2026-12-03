@@ -17,6 +17,6 @@ permissions:
 
 jobs:
   audit:
-    uses: netresearch/skill-repo-skill/.github/workflows/dependency-audit.yml@main
+    uses: lufox-digital/skill-repo-skill/.github/workflows/dependency-audit.yml@main
     with:
       scripts-paths: '["skills/jira-communication/scripts"]'

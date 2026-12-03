@@ -48,13 +48,13 @@ permissions: {}
 # workflow files, so the list has to be kept in step by hand.
 jobs:
   betterleaks:
-    uses: netresearch/.github/.github/workflows/betterleaks.yml@main
+    uses: lufox-digital/.github/.github/workflows/betterleaks.yml@main
     permissions:
       contents: read
       security-events: write
 
   zizmor:
-    uses: netresearch/.github/.github/workflows/zizmor.yml@main
+    uses: lufox-digital/.github/.github/workflows/zizmor.yml@main
     permissions:
       contents: read
       security-events: write
@@ -66,19 +66,19 @@ jobs:
   # `uses:` job without materialising the called job's name, so that context
   # would never appear on a merge_group ref.
   dependency-review:
-    uses: netresearch/.github/.github/workflows/dependency-review.yml@main
+    uses: lufox-digital/.github/.github/workflows/dependency-review.yml@main
     permissions:
       contents: read
       pull-requests: write
 
   composer-audit:
-    uses: netresearch/typo3-ci-workflows/.github/workflows/security.yml@main
+    uses: lufox-digital/typo3-ci-workflows/.github/workflows/security.yml@main
     permissions:
       contents: read
       security-events: write
 
   codeql:
-    uses: netresearch/.github/.github/workflows/codeql.yml@main
+    uses: lufox-digital/.github/.github/workflows/codeql.yml@main
     permissions:
       contents: read
       security-events: write
