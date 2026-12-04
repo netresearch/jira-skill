@@ -187,13 +187,14 @@ class TestAttachmentOnMovedHost:
 class TestFixEnvFile:
     def test_rewrites_only_the_url_and_keeps_a_backup(self, tmp_path):
         env = tmp_path / ".env.jira"
-        original = f'# my jira\nexport JIRA_URL="{OLD}"\r\nJIRA_PERSONAL_TOKEN={TOKEN}\n# end\n'
+        original = f'# my jira\nexport JIRA_URL="{OLD}" \t\r\nJIRA_PERSONAL_TOKEN={TOKEN}\n# end\n'
         env.write_bytes(original.encode())
         env.chmod(0o600)
 
         backup = config.fix_moved_url_in_env_file(env)
 
-        assert backup is not None and backup.parent == env.parent
+        assert backup is not None
+        assert backup.parent == env.parent
         assert backup.name.startswith(".env.jira.bak-")
         assert backup.read_bytes() == original.encode()
         assert env.read_bytes() == original.replace(OLD, NEW).encode()
@@ -290,7 +291,8 @@ class TestFixProfiles:
         assert backup is not None
         assert backup.read_text() == original
         assert profiles.read_text() == original.replace(OLD, NEW)
-        assert _mode(profiles) == 0o600 and _mode(backup) == 0o600
+        assert _mode(profiles) == 0o600
+        assert _mode(backup) == 0o600
         assert config.fix_moved_urls_in_profiles(profiles) is None
 
     def test_lufox_profiles_untouched(self, tmp_path):
@@ -340,6 +342,24 @@ class TestSetupFixOption:
         assert result.exit_code == 0, result.output
         validate.assert_called_once_with(NEW)
         assert f"JIRA_URL={NEW}" in env.read_text()
+
+    def test_dry_run_reports_and_writes_nothing(self, tmp_path):
+        env = tmp_path / ".env.jira"
+        env.write_text(f"JIRA_URL={OLD}\nJIRA_PERSONAL_TOKEN={TOKEN}\n")
+        profiles = tmp_path / "profiles.json"
+        profiles.write_text(json.dumps({"profiles": {"nr": {"url": OLD, "token": TOKEN}}}))
+        before = {p: p.read_bytes() for p in (env, profiles)}
+
+        with mock.patch.object(jira_setup, "PROFILES_FILE", profiles):
+            result = click.testing.CliRunner().invoke(
+                jira_setup.main, ["--fix-jira-url", "--dry-run", "--output", str(env)]
+            )
+
+        assert result.exit_code == 0, result.output
+        assert result.output.count("would move") == 2
+        assert {p: p.read_bytes() for p in (env, profiles)} == before
+        assert list(tmp_path.glob("*.bak-*")) == []
+        assert TOKEN not in result.output
 
     def test_fix_jira_url_with_missing_files_succeeds(self, tmp_path):
         with mock.patch.object(jira_setup, "PROFILES_FILE", tmp_path / "profiles.json"):

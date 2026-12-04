@@ -29,7 +29,7 @@ On Jira URL or issue key (PROJ-123), pick by **intent** — each is one call:
 | change status | `jira-issue.py act KEY` → `jira-transition.py do` |
 | audit / sibling discovery / "am I reviewing my own work?" | `jira-qa-gather.py KEY` |
 
-Auth issues → `jira-setup.py`. **Anti-pattern:** `get` + `comment list` — use the matching verb.
+Auth issues → `jira-setup.py`. A stderr notice `JIRA_URL points to jira.netresearch.de; using https://jira.lufox.de` means the config still names the old host: the scripts already use the new one; `jira-setup.py --fix-jira-url` (preview with `--dry-run`) rewrites `~/.env.jira` and `~/.jira/profiles.json` after a backup. **Anti-pattern:** `get` + `comment list` — use the matching verb.
 
 **`work` flags a ticket you have not taken:** when it is not assigned to you, or its status says nobody works on it (To Do category, a review status such as QA, or resolved), a `!! CLAIM KEY` notice on stderr (`claim` in `--json`) lists the commands — `jira-issue.py update KEY --assignee me`, then the start or reopen transition from `jira-transition.py list KEY`. Run them before your first comment, measurement or edit. `jira-comment.py add` warns once before posting when the ticket is neither yours nor in a working status; it still posts.
 

@@ -101,6 +101,7 @@ A script's first invocation warms **its own** environment, so later calls to *th
 The configured Jira site moved to a new host name. The scripts already use the new host, so the command works; the notice appears once per run until the configuration changes. Rewrite `~/.env.jira` and `~/.jira/profiles.json` in place (each file is backed up first as `<file>.bak-<UTC time>` with the same permissions; only the URL changes, tokens stay valid):
 
 ```bash
+uv run ${CLAUDE_SKILL_DIR}/scripts/core/jira-setup.py --fix-jira-url --dry-run   # which files would change
 uv run ${CLAUDE_SKILL_DIR}/scripts/core/jira-setup.py --fix-jira-url
 ```
 

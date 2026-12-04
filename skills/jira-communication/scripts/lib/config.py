@@ -154,7 +154,7 @@ def load_env(env_file: str | None = None) -> dict:
     return config
 
 
-_ENV_URL_LINE = re.compile(r"^(\s*(?:export\s+)?JIRA_URL\s*=\s*)(.*?)(\s*)$")
+_ENV_URL_PREFIX = re.compile(r"^[ \t]*(?:export[ \t]+)?JIRA_URL[ \t]*=[ \t]*")
 
 
 def _write_with_backup(path: Path, new_text: str) -> Path:
@@ -187,15 +187,16 @@ def _write_with_backup(path: Path, new_text: str) -> Path:
     return backup
 
 
-def fix_moved_url_in_env_file(path: Path) -> Path | None:
+def fix_moved_url_in_env_file(path: Path, dry_run: bool = False) -> Path | None:
     """Rewrite a JIRA_URL on a moved host in an env file, in place.
 
     Only the URL inside the value changes; quotes, ``export``, comments and
     every other line stay byte for byte. Nothing is written when no line
-    needs a change.
+    needs a change, or with ``dry_run``.
 
     Returns:
-        The backup path, or None when the file did not need a change
+        The backup path (with ``dry_run``: ``path`` itself, nothing written),
+        or None when the file did not need a change
     """
     text = path.read_bytes().decode("utf-8")
     lines = text.splitlines(keepends=True)
@@ -203,29 +204,33 @@ def fix_moved_url_in_env_file(path: Path) -> Path | None:
     for i, line in enumerate(lines):
         body = line.rstrip("\r\n")
         ending = line[len(body) :]
-        match = _ENV_URL_LINE.match(body)
+        match = _ENV_URL_PREFIX.match(body)
         if not match:
             continue
-        value = match.group(2)
+        rest = body[match.end() :]
+        value = rest.rstrip()
         inner = value.strip('"').strip("'")
         new_inner = moved_jira_url(inner)
         if new_inner is None:
             continue
-        lines[i] = match.group(1) + value.replace(inner, new_inner, 1) + match.group(3) + ending
+        lines[i] = match.group(0) + value.replace(inner, new_inner, 1) + rest[len(value) :] + ending
         changed = True
     if not changed:
         return None
+    if dry_run:
+        return path
     return _write_with_backup(path, "".join(lines))
 
 
-def fix_moved_urls_in_profiles(path: Path) -> Path | None:
+def fix_moved_urls_in_profiles(path: Path, dry_run: bool = False) -> Path | None:
     """Rewrite profile URLs on a moved host in profiles.json, in place.
 
     The file is edited as text so formatting and key order stay; the result
     is parsed again and must differ from the original only in those URLs.
 
     Returns:
-        The backup path, or None when no profile needed a change
+        The backup path (with ``dry_run``: ``path`` itself, nothing written),
+        or None when no profile needed a change
 
     Raises:
         ValueError: If the file is not valid profiles JSON, or the text edit
@@ -258,6 +263,8 @@ def fix_moved_urls_in_profiles(path: Path) -> Path | None:
             f"{path}: the old URL is written in another form or also appears outside a profile's 'url' field; "
             "edit it by hand"
         )
+    if dry_run:
+        return path
     return _write_with_backup(path, new_text)
 
 
