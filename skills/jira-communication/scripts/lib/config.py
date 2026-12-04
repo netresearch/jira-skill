@@ -156,8 +156,10 @@ def _write_with_backup(path: Path, new_text: str) -> Path:
     """Back up ``path`` next to itself, then replace its content.
 
     Backup and new file keep the original permission bits; the backup name
-    carries a UTC timestamp and is never overwritten.
+    carries a UTC timestamp and is never overwritten. A symlinked config file
+    is edited at its target, so the link stays a link.
     """
+    path = Path(os.path.realpath(path))
     mode = path.stat().st_mode & 0o777
     stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     backup = path.with_name(f"{path.name}.bak-{stamp}")
@@ -168,11 +170,15 @@ def _write_with_backup(path: Path, new_text: str) -> Path:
     os.chmod(backup, mode)
 
     tmp = path.with_name(f".{path.name}.tmp-{os.getpid()}")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
-    with os.fdopen(fd, "w", newline="") as f:
-        f.write(new_text)
-    os.chmod(tmp, mode)
-    os.replace(tmp, path)
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(new_text)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
     return backup
 
 
@@ -243,7 +249,10 @@ def fix_moved_urls_in_profiles(path: Path) -> Path | None:
     if not needed:
         return None
     if json.loads(new_text) != expected:
-        raise ValueError(f"{path}: the URL also appears outside a profile's 'url' field; edit it by hand")
+        raise ValueError(
+            f"{path}: the old URL is written in another form or also appears outside a profile's 'url' field; "
+            "edit it by hand"
+        )
     return _write_with_backup(path, new_text)
 
 
@@ -365,13 +374,20 @@ def resolve_profile(
         return result
 
     # Step 2: Full Jira URL → match host (normalized to strip default ports)
+    # An exact host match wins over a match through a moved host, so a user
+    # who kept an old-host profile next to a new one gets the new one.
     if url:
-        if normalize_netloc(url):
-            for name, prof in profiles.items():
-                if _same_jira_host(url, prof.get("url", "")):
-                    result = dict(prof)
-                    result["name"] = name
-                    return result
+        input_host = normalize_netloc(url)
+        if input_host:
+            for same_site in (
+                lambda prof_url: normalize_netloc(prof_url) == input_host,
+                lambda prof_url: _same_jira_host(url, prof_url),
+            ):
+                for name, prof in profiles.items():
+                    if same_site(prof.get("url", "")):
+                        result = dict(prof)
+                        result["name"] = name
+                        return result
 
     # Step 3: Ticket key → match project prefix
     if issue_key:

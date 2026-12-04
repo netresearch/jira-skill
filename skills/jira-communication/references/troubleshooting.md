@@ -104,7 +104,7 @@ The configured Jira site moved to a new host name. The scripts already use the n
 uv run ${CLAUDE_SKILL_DIR}/scripts/core/jira-setup.py --fix-jira-url
 ```
 
-A `JIRA_URL` exported in the shell or in another file is not rewritten; change it there. Old links on the previous host (browse links, attachment URLs) keep working with the skill.
+A symlinked file is edited at its target, and the backup (which holds the token) lands next to the target, for example inside a dotfiles repository; delete it there once the new URL works. A `JIRA_URL` exported in the shell or in another file is not rewritten; change it there. Old links on the previous host (browse links, attachment URLs) keep working with the skill.
 
 ### "Failed to connect to Jira"
 

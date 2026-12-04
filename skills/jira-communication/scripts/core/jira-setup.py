@@ -42,6 +42,7 @@ from lib.config import (
     fix_moved_urls_in_profiles,
     is_cloud_url,
     load_env,
+    moved_jira_url,
 )
 from lib.output import error, success, warning
 
@@ -402,6 +403,12 @@ def main(
         click.echo("  - https://jira.company.com (Jira Server/DC)")
         click.echo()
         url = click.prompt("Jira URL", type=str).strip().rstrip("/")
+
+    # A Jira site that moved to another host name is saved under the new one
+    moved = moved_jira_url(url)
+    if moved:
+        warning(f"{url} has moved; using {moved}")
+        url = moved
 
     # Warn about non-HTTPS URLs
     if url.startswith("http://") and not url.startswith("http://localhost"):

@@ -138,6 +138,20 @@ class TestLoadTimeMapping:
         with mock.patch.object(config, "PROFILES_FILE", profiles):
             assert config.resolve_profile(url=given_url)["name"] == "ours"
 
+    def test_exact_profile_wins_over_moved_host_profile(self, tmp_path):
+        profiles = tmp_path / "profiles.json"
+        profiles.write_text(
+            json.dumps({"profiles": {"old": {"url": OLD, "token": "o"}, "new": {"url": NEW, "token": "n"}}})
+        )
+        with (
+            mock.patch.object(config, "PROFILES_FILE", profiles),
+            mock.patch("detect_jira_issues.PROFILES_FILE", profiles),
+        ):
+            assert config.resolve_profile(url=NEW + "/browse/NRS-1")["name"] == "new"
+            assert config.resolve_profile(url=OLD + "/browse/NRS-1")["name"] == "old"
+            assert resolve_profile_suggestion(issue_keys=[], hosts=[NEW]) == "new"
+            assert resolve_profile_suggestion(issue_keys=[], hosts=[OLD]) == "old"
+
     @pytest.mark.parametrize(("profile_url", "given_host"), [(OLD, NEW), (NEW, OLD)])
     def test_hook_suggests_profile_on_either_host(self, tmp_path, profile_url, given_host):
         profiles = tmp_path / "profiles.json"
@@ -170,6 +184,48 @@ class TestFixEnvFile:
         assert env.read_bytes() == original.replace(OLD, NEW).encode()
         assert _mode(env) == 0o600
         assert _mode(backup) == 0o600
+
+    def test_symlinked_file_is_edited_at_its_target(self, tmp_path):
+        target_dir = tmp_path / "dotfiles"
+        target_dir.mkdir()
+        target = target_dir / "env.jira"
+        target.write_text(f"JIRA_URL={OLD}\n")
+        link = tmp_path / ".env.jira"
+        link.symlink_to(target)
+
+        assert config.fix_moved_url_in_env_file(link) is not None
+
+        assert link.is_symlink()
+        assert target.read_text() == f"JIRA_URL={NEW}\n"
+
+    def test_group_readable_mode_kept_under_strict_umask(self, tmp_path):
+        env = tmp_path / ".env.jira"
+        env.write_text(f"JIRA_URL={OLD}\n")
+        env.chmod(0o640)
+        old_umask = os.umask(0o077)
+        try:
+            backup = config.fix_moved_url_in_env_file(env)
+        finally:
+            os.umask(old_umask)
+        assert _mode(env) == 0o640
+        assert _mode(backup) == 0o640
+
+    def test_non_ascii_content_kept_byte_for_byte(self, tmp_path):
+        env = tmp_path / ".env.jira"
+        original = f"# Jira für Ümläute ✓\nJIRA_URL={OLD}\n"
+        env.write_bytes(original.encode("utf-8"))
+        config.fix_moved_url_in_env_file(env)
+        assert env.read_bytes() == original.replace(OLD, NEW).encode("utf-8")
+
+    def test_failed_replace_leaves_no_temp_file(self, tmp_path):
+        env = tmp_path / ".env.jira"
+        env.write_text(f"JIRA_URL={OLD}\n")
+        with mock.patch.object(config.os, "replace", side_effect=OSError("disk full")), pytest.raises(OSError):
+            config.fix_moved_url_in_env_file(env)
+        assert (
+            sorted(p.name for p in tmp_path.iterdir() if p.name.startswith(".env.jira.tmp") or ".tmp-" in p.name) == []
+        )
+        assert env.read_text() == f"JIRA_URL={OLD}\n"
 
     def test_second_run_changes_nothing(self, tmp_path):
         env = tmp_path / ".env.jira"
@@ -218,7 +274,7 @@ class TestFixProfiles:
         profiles = tmp_path / "profiles.json"
         profiles.write_text(json.dumps({"note": OLD, "profiles": {"nr": {"url": OLD, "token": "x"}}}))
         before = profiles.read_bytes()
-        with pytest.raises(ValueError, match="outside a profile"):
+        with pytest.raises(ValueError, match="edit it by hand"):
             config.fix_moved_urls_in_profiles(profiles)
         assert profiles.read_bytes() == before
         assert list(tmp_path.glob("*.bak-*")) == []
@@ -239,6 +295,21 @@ class TestSetupFixOption:
         assert json.loads(profiles.read_text())["profiles"]["nr"]["url"] == NEW
         assert TOKEN not in result.output
         assert len(list(tmp_path.glob("*.bak-*"))) == 2
+
+    def test_interactive_setup_saves_the_new_host(self, tmp_path):
+        env = tmp_path / ".env.jira"
+        with (
+            mock.patch.object(jira_setup, "validate_url", return_value=(True, "ok")) as validate,
+            mock.patch.object(jira_setup, "validate_credentials", return_value=(True, "ok")),
+        ):
+            result = click.testing.CliRunner().invoke(
+                jira_setup.main,
+                ["--url", OLD, "--type", "server", "--output", str(env), "--force"],
+                input=f"{TOKEN}\ny\n",
+            )
+        assert result.exit_code == 0, result.output
+        validate.assert_called_once_with(NEW)
+        assert f"JIRA_URL={NEW}" in env.read_text()
 
     def test_fix_jira_url_with_missing_files_succeeds(self, tmp_path):
         with mock.patch.object(jira_setup, "PROFILES_FILE", tmp_path / "profiles.json"):

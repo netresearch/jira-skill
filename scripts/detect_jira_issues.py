@@ -184,12 +184,14 @@ def resolve_profile_suggestion(issue_keys: list[str], hosts: list[str]) -> str |
         host = _normalize_netloc(url)
         return MOVED_JIRA_HOSTS.get(host, host)
 
-    for host_url in hosts:
-        input_host = _site(host_url)
-        for name, prof in profiles.items():
-            prof_host = _site(prof.get("url", ""))
-            if prof_host and prof_host == input_host:
-                return name
+    # An exact host match wins over a match through a moved host.
+    for site in (_normalize_netloc, _site):
+        for host_url in hosts:
+            input_host = site(host_url)
+            for name, prof in profiles.items():
+                prof_host = site(prof.get("url", ""))
+                if prof_host and prof_host == input_host:
+                    return name
 
     # Try project key matching
     for key in issue_keys:
