@@ -42,7 +42,11 @@ TOKEN = "s3cr3t-pat-value"
 
 
 @pytest.fixture(autouse=True)
-def _fresh_notice_state():
+def _fresh_notice_state(monkeypatch):
+    # setenv first so monkeypatch restores the original state, even when the
+    # code under test sets the flag in os.environ.
+    monkeypatch.setenv("JIRA_HOST_NOTICE_SHOWN", "")
+    monkeypatch.delenv("JIRA_HOST_NOTICE_SHOWN")
     config._moved_host_notices.clear()
     yield
     config._moved_host_notices.clear()
@@ -100,6 +104,17 @@ class TestLoadTimeMapping:
         assert err.count(NOTICE) == 1
         assert "jira-setup.py --fix-jira-url" in err
         assert TOKEN not in err
+
+    def test_notice_marks_and_honours_the_shared_flag(self, tmp_path, capsys, monkeypatch):
+        env = tmp_path / ".env.jira"
+        env.write_text(f"JIRA_URL={OLD}\n")
+        config.load_env(str(env))
+        assert os.environ.get("JIRA_HOST_NOTICE_SHOWN") == "1"
+        assert capsys.readouterr().err.count(NOTICE) == 1
+
+        config._moved_host_notices.clear()  # a child process starts with an empty set
+        assert config.load_env(str(env))["JIRA_URL"] == NEW
+        assert capsys.readouterr().err == ""
 
     def test_environment_variable_is_mapped(self, tmp_path, capsys):
         missing_default = tmp_path / "absent.env"

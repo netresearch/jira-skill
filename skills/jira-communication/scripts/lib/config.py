@@ -61,15 +61,20 @@ def moved_jira_url(url: str) -> str | None:
 def apply_moved_host(url: str) -> str:
     """Map a JIRA_URL on a moved host to the new host, with a one-time notice.
 
-    The notice goes to stderr once per old host and process. Any other URL is
+    The notice goes to stderr once per old host and process, and not at all
+    when ``JIRA_HOST_NOTICE_SHOWN`` is set in the environment (a parent already
+    printed it; printing sets it for child processes). Any other URL is
     returned unchanged.
     """
     new_url = moved_jira_url(url)
     if new_url is None:
         return url
     old_host = normalize_netloc(url.strip())
-    if old_host not in _moved_host_notices:
+    # JIRA_HOST_NOTICE_SHOWN: a parent process (another skill's runner, or
+    # this one) already printed the notice; its children stay quiet.
+    if old_host not in _moved_host_notices and not os.environ.get("JIRA_HOST_NOTICE_SHOWN"):
         _moved_host_notices.add(old_host)
+        os.environ["JIRA_HOST_NOTICE_SHOWN"] = "1"
         new_base = f"https://{MOVED_JIRA_HOSTS[old_host]}"
         print(
             f"JIRA_URL points to {old_host}; using {new_base} — update your config: "
