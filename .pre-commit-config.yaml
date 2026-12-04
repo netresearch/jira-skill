@@ -63,7 +63,7 @@ repos:
     hooks:
       - id: ty
         name: ty check
-        entry: uvx ty check
+        entry: env -u VIRTUAL_ENV uvx ty check --exclude .skill-repo-tools
         language: system
         types_or: [python, pyi]
         pass_filenames: false
