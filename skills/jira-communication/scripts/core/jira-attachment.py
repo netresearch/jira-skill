@@ -38,7 +38,7 @@ from lib.client import (
     _sanitize_error,
     check_issue_ref,
 )
-from lib.config import load_config
+from lib.config import load_config, moved_jira_url
 from lib.output import error, success, warning
 from lib.ticket_state import print_ticket_state
 from urllib3.util import parse_url
@@ -107,7 +107,8 @@ def resolve_attachment_url(attachment_url: str, jira_url: str) -> str | None:
     (keeping a context path such as ``/jira``); any other value is resolved
     with ``urljoin``. The resolved URL is accepted only if it uses https and
     its host and port equal those of JIRA_URL, because the request carries
-    the Jira credentials.
+    the Jira credentials. A URL on a moved Jira host is first rewritten to the
+    new host (see ``lib.config.MOVED_JIRA_HOSTS``).
 
     Args:
         attachment_url: Absolute URL, path, or path relative to JIRA_URL
@@ -130,6 +131,9 @@ def resolve_attachment_url(attachment_url: str, jira_url: str) -> str | None:
         # literal) by raising; such a value is not requested.
         return None
 
+    # A link on a Jira host that moved (an old attachment link) is fetched
+    # from the new host, so the credentials still go only to JIRA_URL's host.
+    resolved = moved_jira_url(resolved) or resolved
     target = _https_origin(resolved)
     if target is None or target != _https_origin(jira_url):
         return None

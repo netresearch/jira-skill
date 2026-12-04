@@ -7,6 +7,7 @@ import json
 import os
 import re
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -30,6 +31,64 @@ def normalize_netloc(url: str) -> str:
     elif scheme == "http" and host.endswith(":80"):
         host = host[:-3]
     return host
+
+
+# Jira sites that moved to another host name. A configured JIRA_URL on the
+# old host is used as the new one at load time, so an unchanged ~/.env.jira or
+# profiles.json keeps working; jira-setup.py --fix-jira-url rewrites the files.
+MOVED_JIRA_HOSTS = {"jira.netresearch.de": "jira.lufox.de"}
+
+_moved_host_notices: set[str] = set()
+
+
+def moved_jira_url(url: str) -> str | None:
+    """Return ``url`` on its new host when its host moved, else None.
+
+    Only an exact host match (case-insensitive, default port ignored) on http
+    or https counts; the result is always https and keeps path and query.
+    """
+    if not isinstance(url, str):
+        return None
+    parsed = urlparse(url.strip())
+    if parsed.scheme.lower() not in ("http", "https"):
+        return None
+    new_host = MOVED_JIRA_HOSTS.get(normalize_netloc(url.strip()))
+    if new_host is None:
+        return None
+    return parsed._replace(scheme="https", netloc=new_host).geturl()
+
+
+def apply_moved_host(url: str) -> str:
+    """Map a JIRA_URL on a moved host to the new host, with a one-time notice.
+
+    The notice goes to stderr once per old host and process, and not at all
+    when ``JIRA_HOST_NOTICE_SHOWN`` is set in the environment (a parent already
+    printed it; printing sets it for child processes). Any other URL is
+    returned unchanged.
+    """
+    new_url = moved_jira_url(url)
+    if new_url is None:
+        return url
+    old_host = normalize_netloc(url.strip())
+    # JIRA_HOST_NOTICE_SHOWN: a parent process (another skill's runner, or
+    # this one) already printed the notice; its children stay quiet.
+    if old_host not in _moved_host_notices and not os.environ.get("JIRA_HOST_NOTICE_SHOWN"):
+        _moved_host_notices.add(old_host)
+        os.environ["JIRA_HOST_NOTICE_SHOWN"] = "1"
+        new_base = f"https://{MOVED_JIRA_HOSTS[old_host]}"
+        print(
+            f"JIRA_URL points to {old_host}; using {new_base} — update your config: "
+            "uv run scripts/core/jira-setup.py --fix-jira-url",
+            file=sys.stderr,
+        )
+    return new_url
+
+
+def _same_jira_host(url_a: str, url_b: str) -> bool:
+    """Whether two URLs name the same Jira site, a moved host counting as its new one."""
+    host_a = normalize_netloc(moved_jira_url(url_a) or url_a)
+    host_b = normalize_netloc(moved_jira_url(url_b) or url_b)
+    return bool(host_a) and host_a == host_b
 
 
 DEFAULT_ENV_FILE = Path.home() / ".env.jira"
@@ -89,7 +148,124 @@ def load_env(env_file: str | None = None) -> dict:
         if var not in config and var in os.environ:
             config[var] = os.environ[var]
 
+    if config.get(REQUIRED_URL):
+        config[REQUIRED_URL] = apply_moved_host(config[REQUIRED_URL])
+
     return config
+
+
+_ENV_URL_PREFIX = re.compile(r"^[ \t]*(?:export[ \t]+)?JIRA_URL[ \t]*=[ \t]*")
+
+
+def _write_with_backup(path: Path, new_text: str) -> Path:
+    """Back up ``path`` next to itself, then replace its content.
+
+    Backup and new file keep the original permission bits; the backup name
+    carries a UTC timestamp and is never overwritten. A symlinked config file
+    is edited at its target, so the link stays a link.
+    """
+    path = Path(os.path.realpath(path))
+    mode = path.stat().st_mode & 0o777
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    backup = path.with_name(f"{path.name}.bak-{stamp}")
+    original = path.read_bytes()
+    fd = os.open(backup, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
+    with os.fdopen(fd, "wb") as f:
+        f.write(original)
+    os.chmod(backup, mode)
+
+    tmp = path.with_name(f".{path.name}.tmp-{os.getpid()}")
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:
+            f.write(new_text)
+        os.chmod(tmp, mode)
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise
+    return backup
+
+
+def fix_moved_url_in_env_file(path: Path, dry_run: bool = False) -> Path | None:
+    """Rewrite a JIRA_URL on a moved host in an env file, in place.
+
+    Only the URL inside the value changes; quotes, ``export``, comments and
+    every other line stay byte for byte. Nothing is written when no line
+    needs a change, or with ``dry_run``.
+
+    Returns:
+        The backup path (with ``dry_run``: ``path`` itself, nothing written),
+        or None when the file did not need a change
+    """
+    text = path.read_bytes().decode("utf-8")
+    lines = text.splitlines(keepends=True)
+    changed = False
+    for i, line in enumerate(lines):
+        body = line.rstrip("\r\n")
+        ending = line[len(body) :]
+        match = _ENV_URL_PREFIX.match(body)
+        if not match:
+            continue
+        rest = body[match.end() :]
+        value = rest.rstrip()
+        inner = value.strip('"').strip("'")
+        new_inner = moved_jira_url(inner)
+        if new_inner is None:
+            continue
+        lines[i] = match.group(0) + value.replace(inner, new_inner, 1) + rest[len(value) :] + ending
+        changed = True
+    if not changed:
+        return None
+    if dry_run:
+        return path
+    return _write_with_backup(path, "".join(lines))
+
+
+def fix_moved_urls_in_profiles(path: Path, dry_run: bool = False) -> Path | None:
+    """Rewrite profile URLs on a moved host in profiles.json, in place.
+
+    The file is edited as text so formatting and key order stay; the result
+    is parsed again and must differ from the original only in those URLs.
+
+    Returns:
+        The backup path (with ``dry_run``: ``path`` itself, nothing written),
+        or None when no profile needed a change
+
+    Raises:
+        ValueError: If the file is not valid profiles JSON, or the text edit
+            would change anything besides the profile URLs
+    """
+    text = path.read_bytes().decode("utf-8")
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError as e:
+        raise ValueError(f"Invalid JSON in {path}: {e}") from e
+    profiles = data.get("profiles") if isinstance(data, dict) else None
+    if not isinstance(profiles, dict):
+        raise ValueError(f"Invalid profiles format: missing 'profiles' key in {path}")
+
+    expected = json.loads(text)
+    new_text = text
+    needed = False
+    for name, prof in profiles.items():
+        url = prof.get("url") if isinstance(prof, dict) else None
+        new_url = moved_jira_url(url) if isinstance(url, str) else None
+        if new_url is None:
+            continue
+        needed = True
+        expected["profiles"][name]["url"] = new_url
+        new_text = new_text.replace(json.dumps(url), json.dumps(new_url))
+    if not needed:
+        return None
+    if json.loads(new_text) != expected:
+        raise ValueError(
+            f"{path}: the old URL is written in another form or also appears outside a profile's 'url' field; "
+            "edit it by hand"
+        )
+    if dry_run:
+        return path
+    return _write_with_backup(path, new_text)
 
 
 def validate_config(config: dict) -> list:
@@ -210,15 +386,21 @@ def resolve_profile(
         return result
 
     # Step 2: Full Jira URL → match host (normalized to strip default ports)
+    # An exact host match wins over a match through a moved host, so a
+    # new-host URL picks a new-host profile even when an old-host profile
+    # is still configured next to it.
     if url:
         input_host = normalize_netloc(url)
         if input_host:
-            for name, prof in profiles.items():
-                prof_host = normalize_netloc(prof.get("url", ""))
-                if prof_host and prof_host == input_host:
-                    result = dict(prof)
-                    result["name"] = name
-                    return result
+            for same_site in (
+                lambda prof_url: normalize_netloc(prof_url) == input_host,
+                lambda prof_url: _same_jira_host(url, prof_url),
+            ):
+                for name, prof in profiles.items():
+                    if same_site(prof.get("url", "")):
+                        result = dict(prof)
+                        result["name"] = name
+                        return result
 
     # Step 3: Ticket key → match project prefix
     if issue_key:
@@ -317,7 +499,7 @@ def profile_to_config(prof: dict) -> dict:
     url = prof.get("url")
     if not url:
         raise ValueError("Profile is missing required 'url' field")
-    config = {"JIRA_URL": url}
+    config = {"JIRA_URL": apply_moved_host(url)}
 
     auth = prof.get("auth", "pat")
     if auth == "cloud":

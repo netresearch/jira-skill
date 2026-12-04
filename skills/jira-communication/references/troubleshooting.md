@@ -96,6 +96,17 @@ A script's first invocation warms **its own** environment, so later calls to *th
 3. Variable names are case-sensitive
 4. No quotes around values needed in `.env.jira`
 
+### "JIRA_URL points to jira.netresearch.de; using https://jira.lufox.de"
+
+The configured Jira site moved to a new host name. The scripts already use the new host, so the command works; the notice appears once per run until the configuration changes. Rewrite `~/.env.jira` and `~/.jira/profiles.json` in place (each file is backed up first as `<file>.bak-<UTC time>` with the same permissions; only the URL changes, tokens stay valid):
+
+```bash
+uv run ${CLAUDE_SKILL_DIR}/scripts/core/jira-setup.py --fix-jira-url --dry-run   # which files would change
+uv run ${CLAUDE_SKILL_DIR}/scripts/core/jira-setup.py --fix-jira-url
+```
+
+A symlinked file is edited at its target, and the backup (which holds the token) lands next to the target, for example inside a dotfiles repository; delete it there once the new URL works. A `JIRA_URL` exported in the shell or in another file is not rewritten; change it there. Old links on the previous host (browse links, attachment URLs) keep working with the skill.
+
 ### "Failed to connect to Jira"
 
 **Cause**: Network, URL, or SSL issues.

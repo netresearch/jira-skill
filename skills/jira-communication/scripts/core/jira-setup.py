@@ -35,7 +35,15 @@ from lib.client import (
     _patch_session_for_response_validation,
     _sanitize_error,
 )
-from lib.config import DEFAULT_ENV_FILE, PROFILES_FILE, is_cloud_url, load_env
+from lib.config import (
+    DEFAULT_ENV_FILE,
+    PROFILES_FILE,
+    fix_moved_url_in_env_file,
+    fix_moved_urls_in_profiles,
+    is_cloud_url,
+    load_env,
+    moved_jira_url,
+)
 from lib.output import error, success, warning
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -223,6 +231,36 @@ def write_profile(profile_name: str, profile_data: dict) -> None:
     os.chmod(PROFILES_FILE, 0o600)
 
 
+def fix_jira_url_files(env_file: Path, profiles_file: Path, dry_run: bool = False) -> int:
+    """Rewrite JIRA_URL values on a moved Jira host in both config files.
+
+    Prints which file changed and where its backup is, never the content.
+    With ``dry_run`` it only reports which files would change.
+
+    Returns:
+        Exit code: EXIT_SUCCESS, or EXIT_VALIDATION_FAILED if a file could
+        not be rewritten
+    """
+    status = EXIT_SUCCESS
+    for path, fixer in ((env_file, fix_moved_url_in_env_file), (profiles_file, fix_moved_urls_in_profiles)):
+        if not path.exists():
+            click.echo(f"- {path}: not found, nothing to do")
+            continue
+        try:
+            backup = fixer(path, dry_run=dry_run)
+        except (OSError, ValueError) as e:
+            error(f"{path}: {e}")
+            status = EXIT_VALIDATION_FAILED
+            continue
+        if backup is None:
+            click.echo(f"- {path}: no JIRA_URL on a moved host, unchanged")
+        elif dry_run:
+            click.echo(f"- {path}: JIRA_URL would move to the new host (dry run, nothing written)")
+        else:
+            success(f"{path}: JIRA_URL moved to the new host (backup: {backup})")
+    return status
+
+
 def migrate_env_to_profile() -> None:
     """Migrate ~/.env.jira to ~/.jira/profiles.json."""
     if not DEFAULT_ENV_FILE.exists():
@@ -278,6 +316,13 @@ def migrate_env_to_profile() -> None:
 @click.option("--profile", "-P", help="Save as named profile in ~/.jira/profiles.json")
 @click.option("--projects", help="Comma-separated project keys for the profile")
 @click.option("--migrate", is_flag=True, help="Migrate ~/.env.jira to profiles.json")
+@click.option(
+    "--fix-jira-url",
+    is_flag=True,
+    help="Rewrite a JIRA_URL on a moved Jira host (jira.netresearch.de) to its new host in the env file "
+    "(--output) and profiles.json, after a backup",
+)
+@click.option("--dry-run", is_flag=True, help="With --fix-jira-url: report which files would change, write nothing")
 def main(
     url: str | None,
     jira_type: str,
@@ -287,6 +332,8 @@ def main(
     profile: str | None,
     projects: str | None,
     migrate: bool,
+    fix_jira_url: bool,
+    dry_run: bool,
 ):
     """Interactive Jira credential setup.
 
@@ -312,7 +359,14 @@ def main(
 
       # Migrate existing .env.jira to profiles.json
       uv run scripts/core/jira-setup.py --migrate
+
+      # Move a JIRA_URL on jira.netresearch.de to jira.lufox.de (backup first)
+      uv run scripts/core/jira-setup.py --fix-jira-url --dry-run
+      uv run scripts/core/jira-setup.py --fix-jira-url
     """
+    if fix_jira_url:
+        sys.exit(fix_jira_url_files(Path(output), PROFILES_FILE, dry_run=dry_run))
+
     # Handle migration mode
     if migrate:
         click.echo()
@@ -355,6 +409,12 @@ def main(
         click.echo("  - https://jira.company.com (Jira Server/DC)")
         click.echo()
         url = click.prompt("Jira URL", type=str).strip().rstrip("/")
+
+    # A Jira site that moved to another host name is saved under the new one
+    moved = moved_jira_url(url)
+    if moved:
+        warning(f"{url} has moved; using {moved}")
+        url = moved
 
     # Warn about non-HTTPS URLs
     if url.startswith("http://") and not url.startswith("http://localhost"):
