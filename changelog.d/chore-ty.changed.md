@@ -1,0 +1,1 @@
+- The Python scripts and tests now pass the `ty` type checker; `pyproject.toml` configures it (`[tool.ty]`) and a pre-commit hook runs `uvx ty check`. Type annotations of `guard_wiki_markup` and `validate_output_path` now state the inputs their callers already pass (`None`, `Path`).

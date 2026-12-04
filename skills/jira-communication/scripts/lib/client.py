@@ -456,9 +456,9 @@ def _patch_session_for_response_validation(client: Jira, jira_url: str) -> None:
     """
     original_request = client._session.request
 
-    def patched_request(method: str, url: str, **kwargs) -> Response:
+    def patched_request(method: str, url: str, *args, **kwargs) -> Response:
         _check_request_url(url)
-        response = original_request(method, url, **kwargs)
+        response = original_request(method, url, *args, **kwargs)
         _handle_response(response, jira_url, url=url)
         return response
 

@@ -39,7 +39,7 @@ def _default_status_sets(monkeypatch):
 def _stderr_so_far() -> str:
     """What the command has written to stderr up to now (inside CliRunner)."""
     sys.stderr.flush()
-    return sys.stderr.buffer.getvalue().decode()
+    return sys.stderr.buffer.getvalue().decode()  # ty: ignore[missing-union-attribute] -- CliRunner swaps in a BytesIO
 
 
 def _status(name, category):

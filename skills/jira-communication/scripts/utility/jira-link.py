@@ -466,6 +466,8 @@ def delete(
                 sys.exit(1)
             display = _format_link_display(link, context_key=issue_key)
         else:
+            # The argument check above exits unless both are given on this path.
+            assert to_key and link_type
             issue = client.issue(issue_key, fields="issuelinks")
             raw_links = (issue.get("fields") or {}).get("issuelinks") or []
             matches = [lnk for lnk in raw_links if _link_matches(lnk, to_key, link_type)]

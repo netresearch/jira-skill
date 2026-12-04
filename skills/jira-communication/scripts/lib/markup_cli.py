@@ -32,6 +32,7 @@ The order is fixed and matters:
 import functools
 import sys
 from dataclasses import dataclass, replace
+from typing import overload
 
 import click
 
@@ -99,7 +100,7 @@ def markup_options(func):
     # function's list too. Harmless while each decorated function backs exactly
     # one command, and a silent way to give a second command these flags if one
     # ever did not.
-    wrapper.__click_params__ = list(getattr(func, "__click_params__", []))
+    wrapper.__click_params__ = list(getattr(func, "__click_params__", []))  # ty: ignore[missing-attribute] -- click stores options on the function object
 
     # Applied bottom-up, so listing them in reverse keeps --force first in
     # --help. Asserted by test_every_surface_offers_the_three_flags.
@@ -233,6 +234,7 @@ def check_rendering(
     sys.exit(1)
 
 
+@overload
 def guard_wiki_markup(
     text: str,
     *,
@@ -242,7 +244,32 @@ def guard_wiki_markup(
     env_file: str | None = None,
     profile: str | None = None,
     label: str = "text",
-) -> str:
+) -> str: ...
+
+
+@overload
+def guard_wiki_markup(
+    text: str | None,
+    *,
+    gates: MarkupGates,
+    issue_key: str | None = None,
+    render_issue_key: str | None | _Unset = _UNSET,
+    env_file: str | None = None,
+    profile: str | None = None,
+    label: str = "text",
+) -> str | None: ...
+
+
+def guard_wiki_markup(
+    text: str | None,
+    *,
+    gates: MarkupGates,
+    issue_key: str | None = None,
+    render_issue_key: str | None | _Unset = _UNSET,
+    env_file: str | None = None,
+    profile: str | None = None,
+    label: str = "text",
+) -> str | None:
     """Run all three gates in order and return the text to write.
 
     One call so a caller cannot wire up two of the three and believe it is
@@ -267,6 +294,6 @@ def guard_wiki_markup(
         return text
     text = repair_markup(text, gates.auto_escape, label=label)
     check_markup(text, gates.force, issue_key, label=label)
-    key_for_render = issue_key if render_issue_key is _UNSET else render_issue_key
+    key_for_render = issue_key if isinstance(render_issue_key, _Unset) else render_issue_key
     check_rendering(text, gates.force, key_for_render, gates.preflight, env_file, profile, label=label)
     return text

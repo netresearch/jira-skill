@@ -82,7 +82,7 @@ def list_boards(ctx, project: str | None, board_type: str | None, name_pattern: 
         boards: list[dict] = []
         start_at = 0
         while True:
-            page_params = dict(params)
+            page_params: dict[str, str | int] = dict(params)
             page_params["startAt"] = start_at
             response = client.get("rest/agile/1.0/board", params=page_params) or {}
             values = response.get("values", []) or []

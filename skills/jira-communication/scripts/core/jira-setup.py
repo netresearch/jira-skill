@@ -14,6 +14,7 @@
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # Shared library import (TR1.1.1 - PYTHONPATH approach)
@@ -200,6 +201,7 @@ def write_profile(profile_name: str, profile_data: dict) -> None:
     profiles_dir = PROFILES_FILE.parent
 
     # Load existing or create new
+    data: dict[str, Any]
     if PROFILES_FILE.exists():
         try:
             data = json.loads(PROFILES_FILE.read_text())

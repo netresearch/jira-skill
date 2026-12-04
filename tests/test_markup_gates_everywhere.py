@@ -439,11 +439,7 @@ def test_every_surface_offers_the_three_flags(name, script, folder, argv, attr):
     # Anchored on the option COLUMN, not on the text: NO_AUTO_ESCAPE_HELP itself
     # contains the string "--force", so a plain search finds prose and orders it
     # against a definition.
-    declared = [
-        re.match(r"\s+(--[a-z-]+)", line).group(1)
-        for line in help_text.splitlines()
-        if re.match(r"\s+--[a-z-]+\s", line)
-    ]
+    declared = [match.group(1) for line in help_text.splitlines() if (match := re.match(r"\s+(--[a-z-]+)\s", line))]
     for flag in ("--force", "--no-auto-escape", "--no-preflight"):
         assert flag in declared, f"{name}: {flag} missing from the option list"
     positions = [declared.index(f) for f in ("--force", "--no-auto-escape", "--no-preflight")]

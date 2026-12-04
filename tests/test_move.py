@@ -74,7 +74,7 @@ SAME_SCHEME = _scheme({"Sub: Task": "W", "Sub: Bug": "W"})
 def _gets(
     statuses: dict,
     scheme=None,
-    transitions: list[str] | None = ("Done",),
+    transitions: list[str] | tuple[str, ...] | None = ("Done",),
     transitions_status: int = 200,
     later_transitions: list[str] | None = None,
     auth_error: tuple[str, ...] = (),

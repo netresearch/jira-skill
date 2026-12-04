@@ -21,6 +21,7 @@ import lib.client as _lib_client
 # Import jira-attachment.py (hyphenated filename requires importlib)
 _core_path = _scripts_path / "core"
 _spec = importlib.util.spec_from_file_location("jira_attachment", _core_path / "jira-attachment.py")
+assert _spec is not None and _spec.loader is not None
 jira_attachment = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(jira_attachment)
 

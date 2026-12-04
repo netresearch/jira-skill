@@ -118,7 +118,7 @@ def test_verify_mentions_propagates_infrastructure_errors():
         verify_mentions(mc, "ping [~thomas.wilhelm]")
 
     http_503 = Exception("boom")
-    http_503.response = mock.Mock(status_code=503)
+    http_503.response = mock.Mock(status_code=503)  # ty: ignore[missing-attribute] -- duck-typed like requests.HTTPError
     mc = make_mock_client()
     mc.user = mock.Mock(side_effect=http_503)
     with pytest.raises(Exception, match="boom"):

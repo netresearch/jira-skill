@@ -77,7 +77,7 @@ def list_sprints(ctx, board_id: int, state: str | None):
         sprints: list[dict] = []
         start_at = 0
         while True:
-            page_params = dict(params)
+            page_params: dict[str, str | int] = dict(params)
             page_params["startAt"] = start_at
             response = client.get(f"rest/agile/1.0/board/{board_id}/sprint", params=page_params) or {}
             values = response.get("values", []) or []

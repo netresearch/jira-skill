@@ -293,7 +293,7 @@ def move_issue(
         offered = _offered_statuses(client, issue_key, status)
         current_statuses, target_statuses = statuses.get(current_type), statuses.get(target_type)
         stray = offered - current_statuses if offered is not None and current_statuses is not None else set()
-        repair = bool(stray) and target_statuses is not None and offered <= target_statuses
+        repair = bool(stray) and offered is not None and target_statuses is not None and offered <= target_statuses
         if stray and not repair:
             error(
                 f"Refusing to change {issue_key}: it already runs another workflow than the one of "
