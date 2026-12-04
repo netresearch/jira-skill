@@ -91,6 +91,10 @@ JIRA_HOST_PATTERN = r"(https?://(?:jira\.[^\s/]+|[^\s/]+\.atlassian\.net))"
 
 PROFILES_FILE = Path.home() / ".jira" / "profiles.json"
 
+# Jira sites that moved to another host name; same table as
+# skills/jira-communication/scripts/lib/config.py (this hook imports no lib).
+MOVED_JIRA_HOSTS = {"jira.netresearch.de": "jira.lufox.de"}
+
 
 def _normalize_netloc(url: str) -> str:
     """Normalize a URL's netloc by lowercasing and stripping default ports."""
@@ -174,11 +178,16 @@ def resolve_profile_suggestion(issue_keys: list[str], hosts: list[str]) -> str |
     if not isinstance(profiles, dict) or not profiles:
         return None
 
-    # Try host matching first (normalize default ports for reliable comparison)
+    # Try host matching first (normalize default ports for reliable comparison;
+    # a moved host counts as its new one on both sides)
+    def _site(url: str) -> str:
+        host = _normalize_netloc(url)
+        return MOVED_JIRA_HOSTS.get(host, host)
+
     for host_url in hosts:
-        input_host = _normalize_netloc(host_url)
+        input_host = _site(host_url)
         for name, prof in profiles.items():
-            prof_host = _normalize_netloc(prof.get("url", ""))
+            prof_host = _site(prof.get("url", ""))
             if prof_host and prof_host == input_host:
                 return name
 

@@ -1,0 +1,1 @@
+- A `JIRA_URL` on `jira.netresearch.de` (env file, environment or profile) is used as `https://jira.lufox.de`, where that Jira now lives, with a one-time notice on stderr naming `jira-setup.py --fix-jira-url`. Profile matching by URL, the issue-detection hook and attachment downloads treat links on either host as the same site; a lookalike host is not matched.
