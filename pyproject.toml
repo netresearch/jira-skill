@@ -15,6 +15,23 @@ ignore = ["E402", "E501", "E741"]
 "skills/jira-communication/scripts/utility/*.py" = ["UP007"]
 "scripts/*.py" = ["UP007"]
 
+[tool.ty.environment]
+# Scripts declare requires-python >= 3.11 in their PEP 723 headers.
+python-version = "3.11"
+# The scripts put their own directory's parent on sys.path and import the
+# `lib` package from there; tests/test_validator_parity.py imports
+# `markup` from inside lib, and tests import scripts/detect_jira_issues.py.
+extra-paths = [
+    "skills/jira-communication/scripts",
+    "skills/jira-communication/scripts/lib",
+    "scripts",
+]
+
+[tool.ty.analysis]
+# Third-party packages the scripts declare in their PEP 723 headers (pytest for
+# the tests). The shared CI type check runs without them installed.
+allowed-unresolved-imports = ["atlassian", "atlassian.**", "click", "click.**", "requests", "requests.**", "urllib3", "urllib3.**", "pytest"]
+
 [tool.bandit]
 exclude_dirs = ["tests"]
 skips = ["B101", "B404"]

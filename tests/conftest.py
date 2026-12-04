@@ -34,6 +34,7 @@ def load_script(name: str, subdir: str):
     """
     path = _SCRIPTS_PATH / subdir / f"{name}.py"
     spec = importlib.util.spec_from_file_location(name.replace("-", "_"), path)
+    assert spec is not None and spec.loader is not None, path
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod

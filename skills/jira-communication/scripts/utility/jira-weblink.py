@@ -211,6 +211,8 @@ def update(ctx, issue_key: str, link_id: int | None, url: str | None, title: str
     try:
         # Resolve link ID
         if link_id is None:
+            # The argument check above exits when neither --id nor --url is given.
+            assert url is not None
             resolved = _resolve_link_by_url(client, issue_key, url)
             link_id = resolved["id"]
 
@@ -274,6 +276,8 @@ def delete(ctx, issue_key: str, link_id: int | None, url: str | None, dry_run: b
         if link_id is not None:
             link = client.get_issue_remote_link_by_id(issue_key, link_id)
         else:
+            # The argument check above exits when neither --id nor --url is given.
+            assert url is not None
             link = _resolve_link_by_url(client, issue_key, url)
             link_id = link["id"]
 

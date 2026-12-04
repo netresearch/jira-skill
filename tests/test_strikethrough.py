@@ -517,6 +517,7 @@ class TestCommentCliWiring:
 
         path = Path(__file__).resolve().parents[1] / "skills/jira-communication/scripts/workflow/jira-comment.py"
         spec = importlib.util.spec_from_file_location("jira_comment_wiring_under_test", path)
+        assert spec is not None and spec.loader is not None, path
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
         return module

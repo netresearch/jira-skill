@@ -37,6 +37,9 @@ uv run --no-project --with pytest --with atlassian-python-api --with click --wit
 uvx --no-build ruff@0.16.9 check .
 uvx --no-build ruff@0.16.9 format --check $(git ls-files '*.py')
 
+# Type check, as the shared validate.yml runs it (newest ty, no project deps)
+uvx ty check
+
 # Markdown
 npx --yes markdownlint-cli2 "**/*.md"
 ```

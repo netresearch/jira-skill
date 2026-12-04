@@ -145,7 +145,7 @@ def validate_attachment_url(attachment_url: str, jira_url: str) -> bool:
     return resolve_attachment_url(attachment_url, jira_url) is not None
 
 
-def validate_output_path(output_file: str, working_dir: str) -> Path | None:
+def validate_output_path(output_file: str, working_dir: str | Path) -> Path | None:
     """Validate output path against path traversal attacks.
 
     Ensures the resolved output path stays within the working directory.

@@ -533,6 +533,7 @@ class TestDefaultStateDir:
             mock.patch("os.getuid", return_value=4242, create=True),
         ):
             state_dir = detect_jira_issues._default_state_dir()
+        assert state_dir is not None
         assert state_dir.name == "jira-skill-hook-4242"
         assert state_dir.parent == Path(detect_jira_issues.tempfile.gettempdir())
 

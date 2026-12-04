@@ -20,6 +20,7 @@ from lib.client import JIRA_TIMEOUT
 # Import jira-setup.py (hyphenated filename requires importlib)
 _core_path = _scripts_path / "core"
 _spec = importlib.util.spec_from_file_location("jira_setup", _core_path / "jira-setup.py")
+assert _spec is not None and _spec.loader is not None
 jira_setup = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(jira_setup)
 

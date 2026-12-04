@@ -71,6 +71,19 @@ def test_the_patched_session_sends_nothing_for_a_refused_url():
     original.assert_not_called()
 
 
+def test_the_patched_session_forwards_positional_arguments():
+    """requests.Session.request takes params, data, headers, ... positionally too."""
+    client = mock.Mock()
+    original = client._session.request
+    original.return_value.status_code = 200
+    original.return_value.headers = {"Content-Type": "application/json"}
+    _patch_session_for_response_validation(client, "https://jira.example.com")
+
+    client._session.request("GET", f"{BASE}/PROJ-1", {"fields": "summary"}, timeout=5)
+
+    original.assert_called_once_with("GET", f"{BASE}/PROJ-1", {"fields": "summary"}, timeout=5)
+
+
 @pytest.mark.parametrize(
     "issue_key",
     [

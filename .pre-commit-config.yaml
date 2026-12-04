@@ -57,6 +57,17 @@ repos:
       - id: ruff
       - id: ruff-format
 
+  # ty is not pinned: the shared validate.yml runs the newest release with
+  # uvx, and so does this hook.
+  - repo: local
+    hooks:
+      - id: ty
+        name: ty check
+        entry: env -u VIRTUAL_ENV uvx ty check --exclude .skill-repo-tools
+        language: system
+        types_or: [python, pyi]
+        pass_filenames: false
+
   - repo: https://github.com/shellcheck-py/shellcheck-py
     rev: v0.11.0.1
     hooks:
