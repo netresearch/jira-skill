@@ -7,7 +7,7 @@ license: "(MIT AND CC-BY-SA-4.0). See LICENSE-MIT and LICENSE-CC-BY-SA-4.0"
 metadata:
   author: Lufox Digital GmbH
   version: "5.3.0"
-  repository: https://github.com/netresearch/jira-skill
+  repository: https://github.com/lufox-digital/jira-skill
 ---
 
 # Jira Syntax

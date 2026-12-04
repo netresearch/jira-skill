@@ -8,7 +8,7 @@ compatibility: "Requires python 3.11+, uv. Jira Server/DC or Cloud instance with
 metadata:
   author: Lufox Digital GmbH
   version: "5.3.0"
-  repository: https://github.com/netresearch/jira-skill
+  repository: https://github.com/lufox-digital/jira-skill
 allowed-tools: Bash(uv run ${CLAUDE_SKILL_DIR}/scripts/*) Bash(${CLAUDE_SKILL_DIR}/scripts/*) Read Write
 ---
 

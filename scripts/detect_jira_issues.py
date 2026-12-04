@@ -61,7 +61,7 @@ STATE_DIR = _default_state_dir()
 SESSION_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,128}")
 
 # Jira issue key pattern: PROJECT-123
-# Common project prefixes for Netresearch
+# Common project prefixes for Lufox
 ISSUE_KEY_PATTERN = r"\b([A-Z][A-Z0-9_]+-\d+)\b"
 
 # PREFIX-123 shapes that look like issue keys but never are: security
@@ -360,7 +360,7 @@ Detected Jira issue reference(s): {keys_str}
 Invoke the jira-communication skill with the Skill tool before acting. The
 commands below are its execution layer, not a substitute for it: the skill
 carries the conventions the scripts do not — which fields a project expects,
-wiki markup, the QA checklist. Netresearch-specific conventions (custom field
+wiki markup, the QA checklist. Lufox-specific conventions (custom field
 IDs, per-project workflow states) live in the separate netresearch-jira skill;
 invoke that one too when the key belongs to an NR project.
 

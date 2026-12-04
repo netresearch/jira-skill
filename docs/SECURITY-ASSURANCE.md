@@ -3,7 +3,7 @@
 
 # Security assurance case — jira-skill
 
-This document states what a user can expect from this repository in terms of security, and argues why that expectation holds. Every claim names the file that implements it; paths starting with `lib/`, `core/`, `workflow/` or `utility/` are under `skills/jira-communication/scripts/`. Reporting a vulnerability: see the [security policy](https://github.com/netresearch/.github/blob/main/SECURITY.md).
+This document states what a user can expect from this repository in terms of security, and argues why that expectation holds. Every claim names the file that implements it; paths starting with `lib/`, `core/`, `workflow/` or `utility/` are under `skills/jira-communication/scripts/`. Reporting a vulnerability: see the [security policy](https://github.com/lufox-digital/.github/blob/main/SECURITY.md).
 
 ## What the repository ships
 
