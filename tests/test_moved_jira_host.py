@@ -217,6 +217,21 @@ class TestFixEnvFile:
         config.fix_moved_url_in_env_file(env)
         assert env.read_bytes() == original.replace(OLD, NEW).encode("utf-8")
 
+    def test_writes_utf8_whatever_the_locale(self, tmp_path):
+        env = tmp_path / ".env.jira"
+        env.write_text(f"JIRA_URL={OLD}\n")
+        real_fdopen = config.os.fdopen
+        encodings = []
+
+        def spy(fd, mode="r", *args, **kwargs):
+            if "w" in mode and "b" not in mode:
+                encodings.append(kwargs.get("encoding"))
+            return real_fdopen(fd, mode, *args, **kwargs)
+
+        with mock.patch.object(config.os, "fdopen", side_effect=spy):
+            config.fix_moved_url_in_env_file(env)
+        assert encodings == ["utf-8"]
+
     def test_failed_replace_leaves_no_temp_file(self, tmp_path):
         env = tmp_path / ".env.jira"
         env.write_text(f"JIRA_URL={OLD}\n")

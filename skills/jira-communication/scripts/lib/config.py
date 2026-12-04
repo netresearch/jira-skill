@@ -374,8 +374,9 @@ def resolve_profile(
         return result
 
     # Step 2: Full Jira URL → match host (normalized to strip default ports)
-    # An exact host match wins over a match through a moved host, so a user
-    # who kept an old-host profile next to a new one gets the new one.
+    # An exact host match wins over a match through a moved host, so a
+    # new-host URL picks a new-host profile even when an old-host profile
+    # is still configured next to it.
     if url:
         input_host = normalize_netloc(url)
         if input_host:
