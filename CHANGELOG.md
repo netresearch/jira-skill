@@ -10,6 +10,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.3.0] - 2026-12-04
+
+### Added
+
+- Document the measured trade-offs and reconsideration criteria for Jira command output formats.
+- `jira-setup.py --fix-jira-url` rewrites a `JIRA_URL` on `jira.netresearch.de` to `https://jira.lufox.de` in `~/.env.jira` (or `--output`) and `~/.jira/profiles.json`. Each changed file is backed up first as `<file>.bak-<UTC time>` with the original permissions; only the URL changes, and a second run changes nothing. `--dry-run` reports which files would change and writes nothing.
+
+### Changed
+
+- The company name in licence files, copyright and SPDX lines, package metadata and the README is now Lufox Digital GmbH (formerly Netresearch DTT GmbH), with links to <https://www.lufox.de/>. Package names and repository URLs are unchanged.
+- `scripts/verify-harness.sh` is re-synced with `verify-harness.sh` from agent-harness-skill v1.11.2. The CaptainHook check reads `composer.json` as JSON and counts a permitted `captainhook/hook-installer` unless `composer.lock` or the installed-package list lacks it, the platform comes from the origin remote's host, and the shipped-checkpoint check finds the runner in GitLab `include: local` files and `.gitea/workflows` but not in comments.
+- `scripts/verify-harness.sh` is re-synced with the agent-harness skill's current `verify-harness.sh`. Level 3 now also reports a missing `.harness/checkpoints.yml` (a warning) and counts an enabled `captainhook/hook-installer` plugin as git-hook auto-setup.
+- A `JIRA_URL` on `jira.netresearch.de` (env file, environment or profile) is used as `https://jira.lufox.de`, where that Jira now lives, with a one-time notice on stderr naming `jira-setup.py --fix-jira-url` (skipped when `JIRA_HOST_NOTICE_SHOWN` is set; printing it sets the variable for child processes). Profile matching by URL, the issue-detection hook and attachment downloads treat links on either host as the same site; a lookalike host is not matched.
+
+### Fixed
+
+- `jira-comment.py list` prints each comment's time in local time with the zone (`[2026-11-25 12:16 CET]`). It printed the UTC stamp without a zone, which reads as local time.
+
 ## [5.2.0] - 2026-11-17
 
 ### Added
@@ -1034,7 +1052,8 @@ First stable release providing comprehensive Jira integration through Claude Cod
 - [Claude Code Marketplace](https://github.com/netresearch/claude-code-marketplace)
 - [Jira Wiki Markup Reference](https://jira.atlassian.com/secure/WikiRendererHelpAction.jspa?section=all)
 
-[Unreleased]: https://github.com/netresearch/jira-skill/compare/v5.2.0...HEAD
+[Unreleased]: https://github.com/netresearch/jira-skill/compare/v5.3.0...HEAD
+[5.3.0]: https://github.com/netresearch/jira-skill/compare/v5.2.0...v5.3.0
 [5.2.0]: https://github.com/netresearch/jira-skill/compare/v5.1.0...v5.2.0
 [5.1.0]: https://github.com/netresearch/jira-skill/compare/v5.0.0...v5.1.0
 [5.0.0]: https://github.com/netresearch/jira-skill/compare/v4.3.3...v5.0.0
