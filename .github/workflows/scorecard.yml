@@ -17,7 +17,7 @@ permissions: {}
 
 jobs:
   scorecard:
-    uses: netresearch/.github/.github/workflows/scorecard.yml@main
+    uses: lufox-digital/.github/.github/workflows/scorecard.yml@main
     permissions:
       contents: read
       security-events: write
