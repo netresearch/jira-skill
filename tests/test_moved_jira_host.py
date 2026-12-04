@@ -27,6 +27,8 @@ _core_path = _scripts_path / "core"
 
 def _load(name: str, filename: str):
     spec = importlib.util.spec_from_file_location(name, _core_path / filename)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {filename} from {_core_path}")
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -224,6 +226,7 @@ class TestFixEnvFile:
         finally:
             os.umask(old_umask)
         assert _mode(env) == 0o640
+        assert backup is not None
         assert _mode(backup) == 0o640
 
     def test_non_ascii_content_kept_byte_for_byte(self, tmp_path):
