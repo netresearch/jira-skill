@@ -290,6 +290,12 @@ def issue(
     help="Create the XXX-1 config-hub issue ('Projektmanagement') after project creation",
 )
 @click.option(
+    "--tempo-account",
+    "tempo_account",
+    help="Tempo account (numeric id or key) to link as the project's default account; "
+    "also set on the --bootstrap-issues issue",
+)
+@click.option(
     "--force",
     is_flag=True,
     help="Skip the historical-key-collision check (see below) and proceed anyway",
@@ -306,6 +312,7 @@ def project(
     assignee_type: str | None,
     copy_roles: bool,
     bootstrap_issues: bool,
+    tempo_account: str | None,
     force: bool,
     dry_run: bool,
 ):
@@ -333,7 +340,17 @@ def project(
     and --bootstrap-issues fails. --copy-roles adds the missing groups and
     users role by role before the bootstrap issue is created. It grants the
     same access as --from-project, customer groups included, so check the
-    source's roles first (--dry-run lists them).
+    source's roles first (--dry-run lists them). The real run prints every
+    source member with "+ added" or "= already present", so the output can
+    be compared with the dry run line by line.
+
+    Shared configuration does not copy the Tempo account link either.
+    --tempo-account (numeric id or key) links that account as the new
+    project's default account and sets it on the --bootstrap-issues issue,
+    whose Tempo account field is found by its field type. The account must
+    be OPEN; an all-digit value is read as an id. --json reports the outcome
+    under "tempoAccount". Without it a hint reminds you that no account is
+    linked.
 
     Examples:
 
@@ -343,6 +360,9 @@ def project(
 
       jira-create project OPSNEWP "OPS Example Customer GmbH" --from-project NEWP --lead jane.doe
       --copy-roles --category Support --assignee-type PROJECT_LEAD --bootstrap-issues
+
+      jira-create project NEWP "Example Customer GmbH" --from-project TMPL --lead jane.doe
+      --tempo-account NEWP --bootstrap-issues
     """
     client = ctx.obj["client"]
 
@@ -376,6 +396,10 @@ def project(
     if category:
         category_id, category_name = _resolve_category(client, category)
 
+    # Same for the Tempo account: an unknown id/key must abort before creation.
+    account = _resolve_tempo_account(client, tempo_account) if tempo_account else None
+    account_field = _find_tempo_account_field(client) if account and bootstrap_issues else None
+
     if dry_run:
         warning("DRY RUN - No project will be created")
         print("\nWould create project:")
@@ -395,10 +419,16 @@ def project(
                 warning(f"Could not read the project roles of {source_project}: {e}")
                 source_roles = {}
             for role_name, (_, actors) in sorted(source_roles.items()):
-                if actors:
-                    print(f"    {role_name}: {', '.join(f'{actor} ({kind})' for kind, actor in actors)}")
+                for kind, actor in actors:
+                    print(f"    {role_name}: {actor} ({kind})")
+        if account:
+            print(f"  Would link Tempo account as default: {_account_label(account)}")
         if bootstrap_issues:
             print(f"  Would create bootstrap issue: {key}-1 (Projektmanagement, Issue Number One)")
+            if account and account_field:
+                print(f"  Would set {account_field[1]} ({account_field[0]}) on {key}-1 to {account['key']}")
+        if not account:
+            _warn_no_tempo_account(key)
         return
 
     try:
@@ -411,9 +441,8 @@ def project(
 
     if ctx.obj["quiet"]:
         print(key)
-    elif ctx.obj["json"]:
-        format_output(result, as_json=True)
-    else:
+    elif not ctx.obj["json"]:
+        # --json is printed at the end, so it can carry the Tempo account outcome.
         success(f"Created project: {key}")
         print(f"  Name: {name}")
         print(f"  Lead: {lead}")
@@ -437,20 +466,53 @@ def project(
 
     # Roles before the bootstrap issue: its default assignee must be assignable.
     if copy_roles:
-        added = _copy_role_actors(client, source_project, key)
+        results = _copy_role_actors(client, source_project, key)
         if _is_verbose(ctx.obj):
-            if added:
-                success(f"Copied {len(added)} role member(s) from {source_project}:")
-                for role_name, kind, actor in added:
-                    print(f"  {role_name}: {actor} ({kind})")
+            if results:
+                added = sum(1 for *_, status in results if status == "added")
+                present = sum(1 for *_, status in results if status == "present")
+                success(f"Copied {added} role member(s) from {source_project}, {present} already present:")
+                for role_name, kind, actor, status in results:
+                    print(f"  {role_name}: {actor} ({kind}) {_ROLE_STATUS_MARKS[status]}")
             else:
                 print(f"  Role members: nothing to copy from {source_project}")
 
+    account_failed = False
+    tempo_outcome: dict | None = None
+    if account:
+        linked = _link_tempo_account(client, account, key, ctx.obj)
+        account_failed = not linked
+        tempo_outcome = {
+            "id": account["id"],
+            "key": account["key"],
+            "linked": linked,
+            "default": linked,
+            "bootstrapIssue": None,
+            "bootstrapField": account_field[0] if account_field else None,
+            "bootstrapFieldSet": False,
+        }
+
     if bootstrap_issues:
-        _create_bootstrap_issues(client, key, ctx.obj)
+        issue_key = _create_bootstrap_issues(client, key, ctx.obj)
+        if issue_key and account:
+            field_state = _set_bootstrap_account(client, issue_key, account, account_field, ctx.obj)
+            account_failed |= field_state == "failed"
+            tempo_outcome["bootstrapIssue"] = issue_key
+            tempo_outcome["bootstrapFieldSet"] = field_state == "set"
+
+    if not account and _is_verbose(ctx.obj):
+        _warn_no_tempo_account(key)
+
+    if ctx.obj["json"]:
+        payload = dict(result) if isinstance(result, dict) else {"key": key, "result": result}
+        payload["tempoAccount"] = tempo_outcome
+        format_output(payload, as_json=True)
 
     if settings_failed:
         error(f"Project {key} was created, but its category/default assignee could not be set. Set them by hand.")
+    if account_failed:
+        error(f"Project {key} was created, but the Tempo account {account['key']} could not be fully applied.")
+    if settings_failed or account_failed:
         sys.exit(1)
 
 
@@ -499,12 +561,16 @@ def _read_role_actors(client, project_key: str) -> dict[str, tuple[str, list[tup
     return roles
 
 
-def _copy_role_actors(client, source_key: str, target_key: str) -> list[tuple[str, str, str]]:
-    """Add the role members of SOURCE that TARGET lacks. Returns (role, kind, name) per added member.
+_ROLE_STATUS_MARKS = {"added": "+ added", "present": "= already present", "failed": "x failed"}
 
-    Members already in the target role are skipped, since re-adding one is
-    rejected by Jira. A failed add only warns, so one bad actor does not stop
-    the rest.
+
+def _copy_role_actors(client, source_key: str, target_key: str) -> list[tuple[str, str, str, str]]:
+    """Add the role members of SOURCE that TARGET lacks.
+
+    Returns (role, kind, name, status) for every source member, status being
+    "added", "present" (already in the target role, skipped since re-adding
+    one is rejected by Jira) or "failed". A failed add only warns, so one bad
+    actor does not stop the rest.
     """
     try:
         source_roles = _read_role_actors(client, source_key)
@@ -513,18 +579,20 @@ def _copy_role_actors(client, source_key: str, target_key: str) -> list[tuple[st
         warning(f"Could not read project roles, no role members copied: {e}")
         return []
 
-    added = []
+    results = []
     for role_name, (role_id, actors) in sorted(source_roles.items()):
         present = set(target_roles.get(role_name, (role_id, []))[1])
         for kind, actor in actors:
             if (kind, actor) in present:
+                results.append((role_name, kind, actor, "present"))
                 continue
             try:
                 client.add_project_actor_in_role(target_key, role_id, actor, kind)
-                added.append((role_name, kind, actor))
+                results.append((role_name, kind, actor, "added"))
             except Exception as e:
                 warning(f"Could not add {kind} '{actor}' to role '{role_name}' of {target_key}: {e}")
-    return added
+                results.append((role_name, kind, actor, "failed"))
+    return results
 
 
 def _check_key_collision(client, key: str) -> str | None:
@@ -553,7 +621,7 @@ def _check_key_collision(client, key: str) -> str | None:
         return None
 
 
-def _create_bootstrap_issues(client, project_key: str, ctx_obj: dict) -> None:
+def _create_bootstrap_issues(client, project_key: str, ctx_obj: dict) -> str | None:
     """Create the XXX-1 convention issue (Config Hub / "Projektmanagement").
 
     Matches the NR-wide "New project structure — first issue" convention.
@@ -564,6 +632,8 @@ def _create_bootstrap_issues(client, project_key: str, ctx_obj: dict) -> None:
     Task if a --from-project template's issue type scheme doesn't include
     it — issue type schemes vary per template and this issue existing at all
     matters more than its exact type.
+
+    Returns the created issue key, or None if no issue could be created.
     """
     config_hub_description = "Mail-Handler-Adressen, Matrix-Webhook-URL und weitere Projekt-Einstellungen."
 
@@ -588,13 +658,112 @@ def _create_bootstrap_issues(client, project_key: str, ctx_obj: dict) -> None:
     try:
         result = client.create_issue(fields=_config_hub_fields("Issue Number One"))
         _report_created(result["key"])
+        return result["key"]
     except Exception as e:
         warning(f"'Issue Number One' type unavailable, falling back to Task: {e}")
         try:
             result = client.create_issue(fields=_config_hub_fields("Task"))
             _report_created(result["key"])
+            return result["key"]
         except Exception as e2:
             warning(f"Could not create bootstrap issue 'Projektmanagement': {e2}")
+            return None
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Tempo account (Tempo Accounts on Jira Server/DC, rest/tempo-accounts/1)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+_TEMPO_ACCOUNT_API = "rest/tempo-accounts/1/account"
+# Field type of Tempo's "Account" custom field. Matched by type, not by name or
+# id: names vary per instance and other fields may be called "Account ...".
+_TEMPO_ACCOUNT_FIELD_TYPE = "com.tempoplugin.tempo-accounts:accounts.customfield"
+
+
+def _resolve_tempo_account(client, value: str) -> dict:
+    """Resolve a Tempo account by numeric id or key to {id, key, name}. Raises on no match."""
+    path = f"{_TEMPO_ACCOUNT_API}/{value}" if value.isdigit() else f"{_TEMPO_ACCOUNT_API}/key/{value.upper()}"
+    try:
+        raw = client.get(path)
+    except Exception as e:
+        raise click.BadParameter(f"could not read Tempo account '{value}': {e}", param_hint="--tempo-account") from e
+    if not isinstance(raw, dict) or raw.get("id") is None:
+        raise click.BadParameter(f"Tempo account '{value}' not found", param_hint="--tempo-account")
+    # A CLOSED or ARCHIVED account takes no new worklogs, so linking it as default is a mistake.
+    status = str(raw.get("status") or "OPEN").upper()
+    if status != "OPEN":
+        raise click.BadParameter(
+            f"Tempo account '{raw.get('key') or value}' is {status}, only OPEN accounts can be linked",
+            param_hint="--tempo-account",
+        )
+    return {"id": int(raw["id"]), "key": raw.get("key") or value, "name": raw.get("name") or ""}
+
+
+def _account_label(account: dict) -> str:
+    return f"{account['key']} - {account['name']} (id={account['id']})"
+
+
+def _find_tempo_account_field(client) -> tuple[str, str] | None:
+    """Return (field id, field name) of the Tempo account custom field, or None. Never raises."""
+    try:
+        fields = client.get_all_fields() or []
+    except Exception as e:
+        warning(f"Could not read the Jira fields to find the Tempo account field: {e}")
+        return None
+    matches = [
+        (f["id"], f.get("name") or f["id"])
+        for f in fields
+        if isinstance(f, dict) and f.get("id") and (f.get("schema") or {}).get("custom") == _TEMPO_ACCOUNT_FIELD_TYPE
+    ]
+    if not matches:
+        warning("No Tempo account field found; the bootstrap issue keeps Tempo's default account")
+        return None
+    if len(matches) > 1:
+        warning(f"Several Tempo account fields found ({', '.join(m[0] for m in matches)}), using {matches[0][0]}")
+    return matches[0]
+
+
+def _warn_no_tempo_account(key: str) -> None:
+    warning(
+        f"No Tempo account linked to {key}. Shared configuration does not copy it; pass --tempo-account, "
+        f"or link one later: tempo-account.py account link <ACCOUNT_ID> {key} --default"
+    )
+
+
+def _link_tempo_account(client, account: dict, project_key: str, ctx_obj: dict) -> bool:
+    """Link ACCOUNT as default account of PROJECT_KEY (as 'tempo-account account link --default'). Warns on failure."""
+    try:
+        project = client.project(project_key)
+        project_id = project.get("id") if isinstance(project, dict) else None
+        if not project_id:
+            raise ValueError(f"project '{project_key}' has no numeric id in the API response")
+        client.tempo_account_associate_with_jira_project(account["id"], project_id, default_account=True)
+    except Exception as e:
+        warning(f"Could not link Tempo account {account['key']} to {project_key}: {e}")
+        return False
+    if _is_verbose(ctx_obj):
+        success(f"Linked Tempo account {_account_label(account)} as default account of {project_key}")
+    return True
+
+
+def _set_bootstrap_account(client, issue_key: str, account: dict, field: tuple[str, str] | None, ctx_obj: dict) -> str:
+    """Set the Tempo account field of the bootstrap issue. Returns "set", "no-field" or "failed".
+
+    Without a discovered field (already warned about) there is nothing to set;
+    Tempo then applies the project's default account, which was just linked.
+    """
+    if not field:
+        return "no-field"
+    field_id, field_name = field
+    try:
+        # Tempo accepts only the bare account id as a string here.
+        client.update_issue_field(issue_key, {field_id: str(account["id"])})
+    except Exception as e:
+        warning(f"Could not set {field_name} ({field_id}) on {issue_key} to {account['key']}: {e}")
+        return "failed"
+    if _is_verbose(ctx_obj):
+        success(f"Set {field_name} on {issue_key} to {account['key']}")
+    return "set"
 
 
 if __name__ == "__main__":

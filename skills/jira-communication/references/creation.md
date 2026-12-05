@@ -56,15 +56,17 @@ uv run ${CLAUDE_SKILL_DIR}/scripts/workflow/jira-create.py project PROJ "Project
 uv run ${CLAUDE_SKILL_DIR}/scripts/workflow/tempo-account.py account link 42 PROJ --default
 ```
 
-`--from-project` copies the schemes (permissions, notifications, workflow, issue types), not the project settings or the role members. Three options cover what it leaves out:
+`--from-project` copies the schemes (permissions, notifications, workflow, issue types), not the project settings, the role members or the Tempo account link. Four options cover what it leaves out:
 
 - `--category NAME|ID` sets the project category. An unknown name aborts before anything is created and lists the categories that exist.
 - `--assignee-type PROJECT_LEAD|UNASSIGNED` sets the default assignee for new issues.
-- `--copy-roles` adds the groups and users of every project role of `--from-project` that the new project lacks. Members Jira already put there are skipped. It runs before `--bootstrap-issues`, because the bootstrap issue fails with "the default assignee does NOT have ASSIGNABLE permission" while the lead's group is missing from the roles. Role members decide who can see the project, customer groups included: `--dry-run` lists what would be copied, so check it first.
+- `--copy-roles` adds the groups and users of every project role of `--from-project` that the new project lacks. Members Jira already put there are skipped. It runs before `--bootstrap-issues`, because the bootstrap issue fails with "the default assignee does NOT have ASSIGNABLE permission" while the lead's group is missing from the roles. Role members decide who can see the project, customer groups included: `--dry-run` lists what would be copied, so check it first. The dry run prints one source member per line, and the real run prints the same lines marked `+ added`, `= already present` or `x failed`, so the two can be compared line by line.
+- `--tempo-account ID|KEY` links that Tempo account as the new project's default account (what `tempo-account.py account link ID PROJ --default` does) and, with `--bootstrap-issues`, sets it on the bootstrap issue. The issue's account field is found by its Tempo field type, not by name or id. An unknown account, or one that is not OPEN (CLOSED, ARCHIVED), aborts before anything is created; keys are case-insensitive and an all-digit value is read as an id. With `--json` the output carries a `tempoAccount` object (`id`, `key`, `linked`, `default`, `bootstrapIssue`, `bootstrapField`, `bootstrapFieldSet`; `null` without the option). Without the option the command warns that no Tempo account is linked: the bootstrap issue then gets whatever Tempo falls back to.
 
 ```bash
 uv run ${CLAUDE_SKILL_DIR}/scripts/workflow/jira-create.py project OPSPROJ "OPS Project Name" --from-project PROJ \
-    --lead jdoe --copy-roles --category Support --assignee-type PROJECT_LEAD --bootstrap-issues --dry-run
+    --lead jdoe --copy-roles --category Support --assignee-type PROJECT_LEAD --tempo-account OPSPROJ \
+    --bootstrap-issues --dry-run
 ```
 
 `tempo-account.py account create` takes `--customer-key` for an account that belongs to a Tempo customer and `--category KEY` for the account category (e.g. `OPS`). Without `--customer-key` the account is created without a customer, open and non-global.

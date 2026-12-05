@@ -305,6 +305,35 @@ class TestProjectSettingsAndRoles:
         )
         assert "Copied 4 role member(s)" in result.output
 
+    def test_copy_roles_reports_already_present_members(self):
+        """The real run lists every source member, so it can be compared with the dry run."""
+        mock_client = _role_client()
+        runner = click.testing.CliRunner()
+        with mock.patch("lib.client.get_jira_client", return_value=mock_client):
+            result = runner.invoke(_create_mod.cli, [*_BASE_ARGS, "--copy-roles"])
+        assert result.exit_code == 0, result.output
+        assert "Administrators: jira-administrators (group) = already present" in result.output
+        assert "Administrators: leads-group (group) + added" in result.output
+        assert "Customers: jane.customer (user) + added" in result.output
+        assert "Copied 4 role member(s) from TMPL, 1 already present" in result.output
+
+    def test_copy_roles_reports_failed_members(self):
+        mock_client = _role_client()
+        mock_client.add_project_actor_in_role.side_effect = [Exception("group does not exist"), None, None, None]
+        runner = click.testing.CliRunner()
+        with mock.patch("lib.client.get_jira_client", return_value=mock_client):
+            result = runner.invoke(_create_mod.cli, [*_BASE_ARGS, "--copy-roles"])
+        assert result.exit_code == 0, result.output
+        assert "x failed" in result.output
+
+    def test_copy_roles_dry_run_lists_one_member_per_line(self):
+        mock_client = _role_client()
+        runner = click.testing.CliRunner()
+        with mock.patch("lib.client.get_jira_client", return_value=mock_client):
+            result = runner.invoke(_create_mod.cli, [*_BASE_ARGS, "--copy-roles", "--dry-run"])
+        assert "    Customers: customer-group (group)\n" in result.output
+        assert "    Customers: jane.customer (user)\n" in result.output
+
     def test_copy_roles_runs_before_bootstrap_issue(self):
         """The bootstrap issue's default assignee must already be assignable."""
         mock_client = _role_client()
@@ -568,3 +597,162 @@ class TestTempoAccountCreate:
             result = runner.invoke(_tempo_mod.cli, ["account", "link", "42", "DOES-NOT-EXIST"])
         assert result.exit_code != 0
         mock_client.tempo_account_associate_with_jira_project.assert_not_called()
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# jira-create project --tempo-account
+# ═══════════════════════════════════════════════════════════════════════════════
+
+_ACCOUNT_FIELD_TYPE = "com.tempoplugin.tempo-accounts:accounts.customfield"
+_FIELDS = [
+    {"id": "customfield_99001", "name": "Account ID", "schema": {"type": "string", "custom": "x:textfield"}},
+    {"id": "customfield_99002", "name": "Kostenstelle", "schema": {"type": "account", "custom": _ACCOUNT_FIELD_TYPE}},
+]
+
+
+def _tempo_client(**attrs):
+    mock_client = _role_client(**attrs)
+    mock_client.get_all_fields.return_value = _FIELDS
+    mock_client.create_issue.return_value = {"key": "NEWP-1"}
+
+    def fake_get(path, *args, **kwargs):
+        if path in ("rest/tempo-accounts/1/account/key/OPSNEWP", "rest/tempo-accounts/1/account/42"):
+            return {"id": 42, "key": "OPSNEWP", "name": "OPS Example", "status": "OPEN", "lead": {"name": "jane.doe"}}
+        if path == "rest/tempo-accounts/1/account/key/OLDACC":
+            return {"id": 43, "key": "OLDACC", "name": "Old", "status": "CLOSED"}
+        if path == "rest/tempo-accounts/1/account/44":
+            return {"id": 44, "key": "ARCH", "name": "Archived", "status": "ARCHIVED"}
+        raise Exception("Account not found")
+
+    mock_client.get.side_effect = fake_get
+    return mock_client
+
+
+def _run(mock_client, args):
+    runner = click.testing.CliRunner()
+    with mock.patch("lib.client.get_jira_client", return_value=mock_client):
+        return runner.invoke(_create_mod.cli, args)
+
+
+class TestProjectTempoAccount:
+    def test_key_links_default_account_and_sets_bootstrap_field(self):
+        mock_client = _tempo_client()
+        mock_client.project.side_effect = lambda key: {"id": 10101} if key == "TMPL" else {"id": 20202}
+        result = _run(mock_client, [*_BASE_ARGS, "--tempo-account", "OPSNEWP", "--bootstrap-issues"])
+        assert result.exit_code == 0, result.output
+        mock_client.tempo_account_associate_with_jira_project.assert_called_once_with(42, 20202, default_account=True)
+        # Field found by type, not by name; the value is the bare id as a string.
+        mock_client.update_issue_field.assert_called_once_with("NEWP-1", {"customfield_99002": "42"})
+        assert "No Tempo account linked" not in result.output
+
+    def test_numeric_id_is_accepted(self):
+        mock_client = _tempo_client()
+        result = _run(mock_client, [*_BASE_ARGS, "--tempo-account", "42"])
+        assert result.exit_code == 0, result.output
+        mock_client.get.assert_any_call("rest/tempo-accounts/1/account/42")
+        mock_client.tempo_account_associate_with_jira_project.assert_called_once()
+        mock_client.update_issue_field.assert_not_called()
+
+    def test_link_runs_before_bootstrap_issue(self):
+        mock_client = _tempo_client()
+        order = []
+        mock_client.tempo_account_associate_with_jira_project.side_effect = lambda *a, **kw: order.append("link")
+        mock_client.create_issue.side_effect = lambda **kw: order.append("issue") or {"key": "NEWP-1"}
+        result = _run(mock_client, [*_BASE_ARGS, "--tempo-account", "OPSNEWP", "--bootstrap-issues"])
+        assert result.exit_code == 0, result.output
+        assert order == ["link", "issue"]
+
+    def test_unknown_account_aborts_before_creating(self):
+        mock_client = _tempo_client()
+        result = _run(mock_client, [*_BASE_ARGS, "--tempo-account", "NOPE"])
+        assert result.exit_code != 0
+        assert "Account not found" in result.output
+        mock_client.create_project_from_shared_template.assert_not_called()
+
+    def test_dry_run_shows_link_and_field_without_writing(self):
+        mock_client = _tempo_client()
+        result = _run(mock_client, [*_BASE_ARGS, "--tempo-account", "OPSNEWP", "--bootstrap-issues", "--dry-run"])
+        assert result.exit_code == 0, result.output
+        assert "Would link Tempo account as default: OPSNEWP - OPS Example (id=42)" in result.output
+        assert "Would set Kostenstelle (customfield_99002) on NEWP-1 to OPSNEWP" in result.output
+        mock_client.create_project_from_shared_template.assert_not_called()
+        mock_client.tempo_account_associate_with_jira_project.assert_not_called()
+        mock_client.update_issue_field.assert_not_called()
+
+    def test_without_option_hints_in_dry_run_and_real_run(self):
+        for extra in (["--dry-run"], []):
+            mock_client = _tempo_client()
+            result = _run(mock_client, [*_BASE_ARGS, *extra])
+            assert result.exit_code == 0, result.output
+            assert "No Tempo account linked to NEWP" in result.stderr
+            assert "tempo-account.py account link <ACCOUNT_ID> NEWP --default" in result.stderr
+            mock_client.tempo_account_associate_with_jira_project.assert_not_called()
+
+    def test_no_hint_under_json(self):
+        mock_client = _tempo_client()
+        result = _run(mock_client, ["--json", *_BASE_ARGS])
+        assert result.exit_code == 0, result.output
+        assert json.loads(result.output)["key"] == "NEWP"
+
+    def test_json_reports_tempo_outcome(self):
+        mock_client = _tempo_client()
+        result = _run(mock_client, ["--json", *_BASE_ARGS, "--tempo-account", "opsnewp", "--bootstrap-issues"])
+        assert result.exit_code == 0, result.output
+        payload = json.loads(result.stdout)
+        assert payload["key"] == "NEWP"
+        assert payload["tempoAccount"] == {
+            "id": 42,
+            "key": "OPSNEWP",
+            "linked": True,
+            "default": True,
+            "bootstrapIssue": "NEWP-1",
+            "bootstrapField": "customfield_99002",
+            "bootstrapFieldSet": True,
+        }
+
+    def test_json_reports_failed_link_and_missing_field(self):
+        mock_client = _tempo_client()
+        mock_client.get_all_fields.return_value = _FIELDS[:1]
+        mock_client.tempo_account_associate_with_jira_project.side_effect = Exception("403")
+        result = _run(mock_client, ["--json", *_BASE_ARGS, "--tempo-account", "OPSNEWP", "--bootstrap-issues"])
+        assert result.exit_code == 1
+        tempo = json.loads(result.stdout)["tempoAccount"]
+        assert tempo["linked"] is False and tempo["default"] is False
+        assert tempo["bootstrapField"] is None and tempo["bootstrapFieldSet"] is False
+
+    def test_json_without_option_has_null_tempo_account(self):
+        result = _run(_tempo_client(), ["--json", *_BASE_ARGS])
+        assert json.loads(result.stdout)["tempoAccount"] is None
+
+    def test_not_open_account_aborts_before_creating(self):
+        for value, status in (("OLDACC", "CLOSED"), ("44", "ARCHIVED")):
+            mock_client = _tempo_client()
+            result = _run(mock_client, [*_BASE_ARGS, "--tempo-account", value])
+            assert result.exit_code == 2, result.output
+            assert f"is {status}, only OPEN accounts can be linked" in result.output
+            mock_client.create_project_from_shared_template.assert_not_called()
+
+    def test_failed_link_warns_continues_and_exits_nonzero(self):
+        mock_client = _tempo_client()
+        mock_client.tempo_account_associate_with_jira_project.side_effect = Exception("403 Manage Accounts")
+        result = _run(mock_client, [*_BASE_ARGS, "--tempo-account", "OPSNEWP", "--bootstrap-issues"])
+        assert result.exit_code == 1
+        assert "403 Manage Accounts" in result.output
+        mock_client.create_issue.assert_called_once()
+        mock_client.update_issue_field.assert_called_once()
+
+    def test_failed_field_update_exits_nonzero(self):
+        mock_client = _tempo_client()
+        mock_client.update_issue_field.side_effect = Exception("Account id 'null' is invalid")
+        result = _run(mock_client, [*_BASE_ARGS, "--tempo-account", "OPSNEWP", "--bootstrap-issues"])
+        assert result.exit_code == 1
+        assert "Account id 'null' is invalid" in result.output
+
+    def test_missing_account_field_only_warns(self):
+        mock_client = _tempo_client()
+        mock_client.get_all_fields.return_value = _FIELDS[:1]
+        result = _run(mock_client, [*_BASE_ARGS, "--tempo-account", "OPSNEWP", "--bootstrap-issues"])
+        assert result.exit_code == 0, result.output
+        assert "No Tempo account field found" in result.output
+        mock_client.tempo_account_associate_with_jira_project.assert_called_once()
+        mock_client.update_issue_field.assert_not_called()
