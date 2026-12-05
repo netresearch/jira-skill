@@ -54,13 +54,17 @@ _TAG_RE = re.compile(rf"<{_ATTRS}>")
 # reporting it refused every comment that mentioned a resolved issue. A genuine
 # span is always outside the anchor (around it or next to it), so only the
 # exact shape is unwrapped: an issue-link anchor whose whole content is
-# `<del>` + its own data-issue-key + `</del>`.
+# `<del>` + an issue key + `</del>`. The key is the anchor's own
+# data-issue-key, or the old key of an issue moved to another project: Jira
+# links `OLD-1` to its new key and keeps the typed text,
+# `data-issue-key="NEW-2"><del>OLD-1</del>` (measured on Server 9.12, 2026-12-05).
 _RESOLVED_ISSUE_LINK_RE = re.compile(rf"(<a\b{_ATTRS}>)<del>([^<]*)</del></a>")
 # Attribute values by exact attribute name: `(?<![\w-])` keeps `data-class=`
 # from reading as `class=`. The class list is then split into tokens rather
 # than matched by a pattern, so `my-issue-link` is not `issue-link`.
 _CLASS_ATTR_RE = re.compile(r"""(?<![\w-])class=(["'])(.*?)\1""")
 _DATA_ISSUE_KEY_RE = re.compile(r"""(?<![\w-])data-issue-key=(["'])(.*?)\1""")
+_ISSUE_KEY_RE = re.compile(r"[A-Z][A-Z0-9_]+-\d+")
 
 # Jira macro syntax, stripped before looking for echoed prose: {code}, {color:red},
 # {{monospace}}, [text|url], !image.png!.
@@ -75,7 +79,7 @@ def _unwrap_resolved_issue_links(body: str) -> str:
         classes = _CLASS_ATTR_RE.search(anchor)
         key = _DATA_ISSUE_KEY_RE.search(anchor)
         is_issue_link = classes is not None and "issue-link" in classes.group(2).split()
-        if is_issue_link and key and key.group(2) == text:
+        if is_issue_link and key and (key.group(2) == text or _ISSUE_KEY_RE.fullmatch(text)):
             return f"{anchor}{text}</a>"
         return match.group(0)
 

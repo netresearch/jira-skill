@@ -1,0 +1,1 @@
+- The render check no longer refuses a comment that names the old key of a resolved issue moved to another project. Jira draws that key struck through inside a link to the new key (`data-issue-key="NEW-2"><del>OLD-1</del>`), which is status styling like any resolved issue; a struck span around or next to the link is still reported.

@@ -164,6 +164,21 @@ class TestResolvedIssueStyling:
         swapped = '<a data-issue-key="PROJ-1" href="x" class="issue-link"><del>PROJ-1</del></a>'
         assert self._struck(f"<p>see {swapped} here</p>") == []
 
+    def test_old_key_of_a_moved_resolved_issue_is_clean(self, server_env):
+        # Shape rendered by a Server 9.12 instance for "Ticket OLD-1 ist zu."
+        # after OLD-1 moved to NEW-2 (keys and summary replaced): the anchor
+        # carries the new key, the text the old one.
+        rendered = (
+            '<p>Ticket <a href="https://jira.example/browse/NEW-2" '
+            'title="Summary" '
+            'class="issue-link" data-issue-key="NEW-2"><del>OLD-1</del></a> ist zu.</p>'
+        )
+        assert self._struck(rendered) == []
+
+    def test_span_wrapping_a_moved_resolved_key_is_reported(self, server_env):
+        moved = '<a href="x" class="issue-link" data-issue-key="NEW-2"><del>OLD-1</del></a>'
+        assert self._struck(f"<p><del>see {moved} here</del></p>") == ["see OLD-1 here"]
+
     def test_del_whose_text_is_not_the_anchor_key_is_reported(self, server_env):
         mismatched = '<a href="x" class="issue-link" data-issue-key="PROJ-1"><del>other</del></a>'
         assert self._struck(f"<p>see {mismatched} here</p>") == ["other"]
