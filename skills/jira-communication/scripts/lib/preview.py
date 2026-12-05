@@ -64,7 +64,7 @@ _RESOLVED_ISSUE_LINK_RE = re.compile(rf"(<a\b{_ATTRS}>)<del>([^<]*)</del></a>")
 # than matched by a pattern, so `my-issue-link` is not `issue-link`.
 _CLASS_ATTR_RE = re.compile(r"""(?<![\w-])class=(["'])(.*?)\1""")
 _DATA_ISSUE_KEY_RE = re.compile(r"""(?<![\w-])data-issue-key=(["'])(.*?)\1""")
-_ISSUE_KEY_RE = re.compile(r"[A-Z][A-Z0-9_]+-[0-9]+")
+_ISSUE_KEY_RE = re.compile(r"[A-Z][A-Z0-9_]+-\d+")
 
 # Jira macro syntax, stripped before looking for echoed prose: {code}, {color:red},
 # {{monospace}}, [text|url], !image.png!.
