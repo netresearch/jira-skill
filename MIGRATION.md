@@ -236,7 +236,7 @@ If you need to rollback to v1.x:
 For migration issues:
 - Check this guide first
 - Review README.md for current documentation
-- Review CLAUDE.md for development guidance
+- Review AGENTS.md for development guidance
 - Create issue in repository if problem persists
 
 ## Version History
