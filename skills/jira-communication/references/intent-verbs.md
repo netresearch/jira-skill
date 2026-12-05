@@ -192,7 +192,8 @@ Per profile in `~/.jira/profiles.json`:
       "token": "...",
       "qa_status_names": ["Review", "UAT", "Acceptance"],
       "working_status_names": ["In Progress", "Backlog", "Reject"],
-      "resolved_status_names": ["Done", "Cancelled"]
+      "resolved_status_names": ["Done", "Cancelled"],
+      "claim_exempt_issue_types": ["Issue Number One", "Config"]
     }
   }
 }
@@ -204,7 +205,10 @@ Or via env vars (comma-separated):
 JIRA_QA_STATUS_NAMES="Review,UAT,Acceptance"
 JIRA_WORKING_STATUS_NAMES="In Progress,Backlog,Reject"
 JIRA_RESOLVED_STATUS_NAMES="Done,Cancelled"
+JIRA_CLAIM_EXEMPT_ISSUE_TYPES="Issue Number One,Config"
 ```
+
+`claim_exempt_issue_types` lists issue types that never get the `(!) ... claim it` or `(!) ticket is assigned to X, not to you` hint after a write, or the "not claimed" warning before `jira-comment.py add`. Only these two hints are skipped, all other `(!)` hints still apply. The default is `Issue Number One`, the type of the bootstrap issue `jira-create.py project --bootstrap-issues` creates, which carries settings and is never worked on. If that type is missing from the scheme, `jira-create.py` falls back to Task, and that issue is not exempt. A list you set replaces the default, so name that type too if you keep it. Names match exactly. The `work` claim notice ignores this list: calling `work` means you are working on the ticket.
 
 ## Output formats
 

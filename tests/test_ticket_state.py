@@ -370,3 +370,117 @@ class TestWithTicketState:
         assert result.exit_code == 0, result.output
         assert "── PROJ-125 · Task · Open" in result.output
         assert "(!)" not in result.output
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Claim-exempt issue types: the bootstrap issue is never worked on (#356)
+# ═══════════════════════════════════════════════════════════════════════════════
+
+CLAIM_HINT = 'ticket is "Open" while you work on it: claim it (assign + start work)'
+
+
+@pytest.fixture
+def _no_profiles(monkeypatch, tmp_path):
+    """Keep a developer's ~/.jira/profiles.json out of the exemption lookup."""
+    monkeypatch.setattr("lib.config.PROFILES_FILE", tmp_path / "missing-profiles.json")
+
+
+@pytest.mark.usefixtures("_no_profiles")
+class TestClaimExemptIssueTypes:
+    def test_default_covers_the_bootstrap_issue_type(self):
+        from lib.config import BOOTSTRAP_ISSUE_TYPE, load_claim_exempt_issue_types
+
+        assert load_claim_exempt_issue_types() == frozenset({BOOTSTRAP_ISSUE_TYPE})
+
+    def test_exempt_type_gets_no_claim_hint(self):
+        fields = _fields(issuetype="Issue Number One")
+        exempt = frozenset({"Issue Number One"})
+        assert CLAIM_HINT not in ticket_hints(fields, "jdoe", writing=True, exempt_types=exempt)
+
+    def test_other_types_still_get_the_claim_hint(self):
+        exempt = frozenset({"Issue Number One"})
+        assert CLAIM_HINT in ticket_hints(_fields(issuetype="Task"), "jdoe", writing=True, exempt_types=exempt)
+
+    def test_names_match_exactly(self):
+        exempt = frozenset({"Issue Number One"})
+        hints = ticket_hints(_fields(issuetype="issue number one"), "jdoe", writing=True, exempt_types=exempt)
+        assert CLAIM_HINT in hints
+
+    def test_only_time_and_resolution_hints_fire_on_an_exempt_type(self):
+        fields = _fields(issuetype="Issue Number One", assignee={"name": "other"}, spent=7200, estimate=3600)
+        hints = ticket_hints(fields, "jdoe", writing=True, exempt_types=frozenset({"Issue Number One"}))
+        assert CLAIM_HINT not in hints
+        assert "ticket is assigned to other, not to you" not in hints
+        assert "logged time 2h exceeds the estimate 1h" in hints
+
+    def test_resolution_hint_still_fires_on_an_exempt_type(self):
+        fields = _fields(issuetype="Issue Number One", status="Open", category="new", resolution="Fixed")
+        hints = ticket_hints(fields, "jdoe", writing=True, exempt_types=frozenset({"Issue Number One"}))
+        assert hints == ['ticket carries resolution "Fixed" but is "Open"']
+
+    def test_lead_assigned_bootstrap_issue_has_no_assignee_hint(self, capsys):
+        fields = _fields(issuetype="Issue Number One", assignee={"name": "lead", "displayName": "Project Lead"})
+        print_ticket_state(_client(fields, key="PROJ-1"), "PROJ-1", {})
+        err = capsys.readouterr().err
+        assert "assignee: lead" in err
+        assert "(!)" not in err
+
+    def test_foreign_assignee_hint_stays_for_other_types(self):
+        fields = _fields(status="In Progress", category="indeterminate", assignee={"name": "other"})
+        hints = ticket_hints(fields, "jdoe", writing=True, exempt_types=frozenset({"Issue Number One"}))
+        assert hints == ["ticket is assigned to other, not to you"]
+
+    def test_print_block_skips_the_hint_for_the_bootstrap_type(self, capsys):
+        print_ticket_state(_client(_fields(issuetype="Issue Number One"), key="PROJ-1"), "PROJ-1", {})
+        err = capsys.readouterr().err
+        assert "── PROJ-1 · Issue Number One · Open" in err
+        assert "claim it" not in err
+
+    def test_json_state_skips_the_hint_for_the_bootstrap_type(self):
+        data = with_ticket_state(_client(_fields(issuetype="Issue Number One"), key="PROJ-1"), "PROJ-1", {"ok": 1})
+        assert data["ticket_state"]["hints"] == []
+
+    def test_env_var_replaces_the_default(self, monkeypatch, capsys):
+        monkeypatch.setenv("JIRA_CLAIM_EXEMPT_ISSUE_TYPES", "Epic, Settings")
+        print_ticket_state(_client(_fields(issuetype="Settings")), "PROJ-123", {})
+        assert "claim it" not in capsys.readouterr().err
+        print_ticket_state(_client(_fields(issuetype="Issue Number One")), "PROJ-123", {})
+        assert "claim it" in capsys.readouterr().err
+
+    def test_profile_field_replaces_the_default(self, monkeypatch, tmp_path, capsys):
+        profiles = tmp_path / "profiles.json"
+        profiles.write_text(
+            json.dumps(
+                {
+                    "default": "acme",
+                    "profiles": {"acme": {"url": "https://jira.example.com", "claim_exempt_issue_types": ["Config"]}},
+                }
+            )
+        )
+        monkeypatch.setattr("lib.config.PROFILES_FILE", profiles)
+        print_ticket_state(_client(_fields(issuetype="Config")), "PROJ-123", {"profile": "acme"})
+        assert "claim it" not in capsys.readouterr().err
+
+    def test_comment_on_bootstrap_issue_has_no_claim_warning_or_hint(self):
+        mc = _client(_fields(issuetype="Issue Number One"), key="PROJ-1")
+        mc.issue_add_comment.return_value = {"id": "1"}
+        result, _ = run_cli(_comment_mod, ["add", "PROJ-1", "Mail handler set up"], mc)
+        assert result.exit_code == 0, result.output
+        assert "is not claimed" not in result.output
+        assert "claim it" not in result.output
+
+    def test_comment_on_open_task_still_warns(self):
+        mc = _client(_fields())
+        mc.issue_add_comment.return_value = {"id": "1"}
+        result, _ = run_cli(_comment_mod, ["add", "PROJ-123", "text"], mc)
+        assert "PROJ-123 is not claimed" in result.output
+
+    def test_failed_exemption_lookup_falls_back_to_the_default(self, monkeypatch, capsys):
+        def boom(**_kwargs):
+            raise KeyError("profiles")
+
+        monkeypatch.setattr(ticket_state, "load_claim_exempt_issue_types", boom)
+        print_ticket_state(_client(_fields(issuetype="Issue Number One"), key="PROJ-1"), "PROJ-1", {})
+        err = capsys.readouterr().err
+        assert "── PROJ-1 · Issue Number One · Open" in err
+        assert "claim it" not in err

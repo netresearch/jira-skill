@@ -72,6 +72,7 @@ def _ticket_state_on(monkeypatch):
     test about the switch sets the variable itself, inside its own body.
     """
     monkeypatch.delenv("JIRA_TICKET_STATE", raising=False)
+    monkeypatch.delenv("JIRA_CLAIM_EXEMPT_ISSUE_TYPES", raising=False)
 
 
 @pytest.fixture(autouse=True)

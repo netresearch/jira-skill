@@ -611,6 +611,36 @@ def _split_csv(value: str | None) -> list[str] | None:
     return [item.strip() for item in value.split(",") if item.strip()]
 
 
+def _settings_profile(profile: str | None, issue_key: str | None, url: str | None) -> dict:
+    """The profile that supplies workflow settings, or ``{}`` without one.
+
+    Resolution mirrors :func:`load_config`, so the profile that authenticates
+    also supplies the settings. A missing or unresolvable profile is not an
+    error here: the caller falls back to env vars and defaults.
+    """
+    if not PROFILES_FILE.exists():
+        return {}
+    try:
+        cwd = os.getcwd()
+    except OSError:
+        cwd = None
+    try:
+        return resolve_profile(profile=profile, issue_key=issue_key, url=url, project_dir=cwd)
+    except (ValueError, FileNotFoundError):
+        return {}
+
+
+def _resolve_name_set(prof: dict, profile_key: str, env_key: str, defaults: tuple[str, ...]) -> frozenset[str]:
+    """A name set from the profile field, else the env var, else ``defaults``."""
+    from_profile = prof.get(profile_key)
+    if isinstance(from_profile, list) and from_profile:
+        return frozenset(str(s) for s in from_profile)
+    from_env = _split_csv(os.environ.get(env_key))
+    if from_env:
+        return frozenset(from_env)
+    return frozenset(defaults)
+
+
 def load_status_sets(
     profile: str | None = None,
     issue_key: str | None = None,
@@ -632,36 +662,45 @@ def load_status_sets(
     Env vars: ``JIRA_QA_STATUS_NAMES``, ``JIRA_WORKING_STATUS_NAMES``,
     ``JIRA_RESOLVED_STATUS_NAMES`` (comma-separated).
     """
-    prof: dict = {}
-    if PROFILES_FILE.exists():
-        try:
-            cwd = os.getcwd()
-        except OSError:
-            cwd = None
-        try:
-            prof = resolve_profile(
-                profile=profile,
-                issue_key=issue_key,
-                url=url,
-                project_dir=cwd,
-            )
-        except (ValueError, FileNotFoundError):
-            prof = {}
-
-    def _resolve(profile_key: str, env_key: str, defaults: tuple[str, ...]) -> frozenset[str]:
-        from_profile = prof.get(profile_key)
-        if isinstance(from_profile, list) and from_profile:
-            return frozenset(str(s) for s in from_profile)
-        from_env = _split_csv(os.environ.get(env_key))
-        if from_env:
-            return frozenset(from_env)
-        return frozenset(defaults)
-
+    prof = _settings_profile(profile, issue_key, url)
     return {
-        "qa": _resolve("qa_status_names", "JIRA_QA_STATUS_NAMES", DEFAULT_QA_STATUSES),
-        "working": _resolve("working_status_names", "JIRA_WORKING_STATUS_NAMES", DEFAULT_WORKING_STATUSES),
-        "resolved": _resolve("resolved_status_names", "JIRA_RESOLVED_STATUS_NAMES", DEFAULT_RESOLVED_STATUSES),
+        "qa": _resolve_name_set(prof, "qa_status_names", "JIRA_QA_STATUS_NAMES", DEFAULT_QA_STATUSES),
+        "working": _resolve_name_set(
+            prof, "working_status_names", "JIRA_WORKING_STATUS_NAMES", DEFAULT_WORKING_STATUSES
+        ),
+        "resolved": _resolve_name_set(
+            prof, "resolved_status_names", "JIRA_RESOLVED_STATUS_NAMES", DEFAULT_RESOLVED_STATUSES
+        ),
     }
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Issue types the claim hint skips
+# ═══════════════════════════════════════════════════════════════════════════════
+
+# The issue type of the bootstrap issue ``jira-create.py project
+# --bootstrap-issues`` creates as KEY-1. It carries project settings and is
+# never worked on, so a "claim it" hint after editing it is noise.
+BOOTSTRAP_ISSUE_TYPE = "Issue Number One"
+DEFAULT_CLAIM_EXEMPT_ISSUE_TYPES = (BOOTSTRAP_ISSUE_TYPE,)
+
+
+def load_claim_exempt_issue_types(
+    profile: str | None = None,
+    issue_key: str | None = None,
+    url: str | None = None,
+) -> frozenset[str]:
+    """Issue type names that never get the "claim it" hint.
+
+    Profile resolution as in :func:`load_status_sets`. Priority: profile field
+    ``claim_exempt_issue_types`` (JSON list) → env var
+    ``JIRA_CLAIM_EXEMPT_ISSUE_TYPES`` (comma-separated) → built-in default
+    (the bootstrap issue type). Names match exactly, as status names do.
+    """
+    prof = _settings_profile(profile, issue_key, url)
+    return _resolve_name_set(
+        prof, "claim_exempt_issue_types", "JIRA_CLAIM_EXEMPT_ISSUE_TYPES", DEFAULT_CLAIM_EXEMPT_ISSUE_TYPES
+    )
 
 
 # === INLINE_END: config ===

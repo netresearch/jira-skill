@@ -14,12 +14,18 @@ it prints to stderr. With ``--json``, ``with_ticket_state`` adds the same facts
 as a ``ticket_state`` field to an object output and leaves every existing key
 alone. ``--quiet`` gets nothing. It never fails the command: a lookup error
 costs one line or an ``error`` field. ``JIRA_TICKET_STATE=0`` turns it off.
+
+Issue types in ``claim_exempt_issue_types`` (profile field) or
+``JIRA_CLAIM_EXEMPT_ISSUE_TYPES`` (env var) never get the claim hint, the
+foreign-assignee hint or the claim warning before a comment: by default the
+type of the bootstrap issue ``jira-create.py project --bootstrap-issues``
+creates, which carries settings and is never worked on.
 """
 
 import os
 import sys
 
-from lib.config import load_status_sets
+from lib.config import DEFAULT_CLAIM_EXEMPT_ISSUE_TYPES, load_claim_exempt_issue_types, load_status_sets
 
 FIELDS = "status,assignee,resolution,timetracking,labels,issuetype,updated"
 
@@ -52,7 +58,20 @@ def _duration(seconds) -> str:
     return f"{hours}h" if hours else f"{minutes}m"
 
 
-def _workflow_hints(fields: dict, me: str | None, writing: bool) -> list[str]:
+def _is_exempt(fields: dict, exempt_types: frozenset[str]) -> bool:
+    """Whether the ticket's issue type is one nobody claims (e.g. the bootstrap issue)."""
+    return (fields.get("issuetype") or {}).get("name") in exempt_types
+
+
+def _exempt_types(ctx_obj: dict | None, key: str) -> frozenset[str]:
+    """The claim-exempt issue types; the built-in default if the lookup fails."""
+    try:
+        return load_claim_exempt_issue_types(profile=(ctx_obj or {}).get("profile"), issue_key=key)
+    except Exception:
+        return frozenset(DEFAULT_CLAIM_EXEMPT_ISSUE_TYPES)
+
+
+def _workflow_hints(fields: dict, me: str | None, writing: bool, exempt_types: frozenset[str]) -> list[str]:
     """Hints on status, assignee and resolution."""
     hints = []
     status = fields.get("status") or {}
@@ -62,13 +81,15 @@ def _workflow_hints(fields: dict, me: str | None, writing: bool) -> list[str]:
     resolution = fields.get("resolution")
     done = category == "done"
 
-    if writing and category == "new":
+    if writing and category == "new" and not _is_exempt(fields, exempt_types):
         hints.append(f'ticket is "{status_name}" while you work on it: claim it (assign + start work)')
     # Only In Progress: an unassigned ticket in a review status such as "QA" is
     # waiting for the team pool by design, and Open is covered by the claim hint.
     if writing and assignee is None and status_name.lower() == "in progress":
         hints.append("ticket is unassigned while you work on it: assign it")
-    if writing and assignee and me and assignee != me and not done:
+    # The bootstrap issue is assigned to the project lead; anyone else editing
+    # its settings is not taking over someone's work.
+    if writing and assignee and me and assignee != me and not done and not _is_exempt(fields, exempt_types):
         hints.append(f"ticket is assigned to {_user_label(fields.get('assignee'))}, not to you")
     if writing and done:
         hints.append(f'ticket is already "{status_name}": reopen it if the work continues')
@@ -89,12 +110,19 @@ def _time_hints(fields: dict) -> list[str]:
     return []
 
 
-def ticket_hints(fields: dict, me: str | None, writing: bool) -> list[str]:
-    """Hints for states that are likely wrong for the action just taken."""
-    return _workflow_hints(fields, me, writing) + _time_hints(fields)
+def ticket_hints(
+    fields: dict, me: str | None, writing: bool, *, exempt_types: frozenset[str] = frozenset()
+) -> list[str]:
+    """Hints for states that are likely wrong for the action just taken.
+
+    ``exempt_types`` names issue types that never get the claim hint.
+    """
+    return _workflow_hints(fields, me, writing, exempt_types) + _time_hints(fields)
 
 
-def render_ticket_state(key: str, fields: dict, me: str | None, writing: bool) -> list[str]:
+def render_ticket_state(
+    key: str, fields: dict, me: str | None, writing: bool, *, exempt_types: frozenset[str] = frozenset()
+) -> list[str]:
     """The block as lines: two lines of state, then one line per hint."""
     status = (fields.get("status") or {}).get("name", "?")
     issuetype = (fields.get("issuetype") or {}).get("name", "?")
@@ -114,7 +142,7 @@ def render_ticket_state(key: str, fields: dict, me: str | None, writing: bool) -
             labels,
         ),
     ]
-    lines.extend(f"(!) {hint}" for hint in ticket_hints(fields, me, writing))
+    lines.extend(f"(!) {hint}" for hint in ticket_hints(fields, me, writing, exempt_types=exempt_types))
     return lines
 
 
@@ -181,8 +209,9 @@ def claim_warning(key: str, check: dict) -> str | None:
 
     Only when both hold: the caller is not the assignee and the status is not
     a working one. Commenting on someone else's ticket in progress is normal.
+    A check marked ``exempt`` (see :func:`warn_if_unclaimed`) gets no line.
     """
-    if not (check["assignee"] and check["status"]):
+    if check.get("exempt") or not (check["assignee"] and check["status"]):
         return None
     return (
         f"{key} is not claimed ({check['assignee']}; {check['status']}). "
@@ -212,7 +241,8 @@ def print_ticket_state(
         state = _fetch_state(client, key, me)
         if state is None:
             return
-        lines = render_ticket_state(state[0], state[1], state[2], writing)
+        exempt = _exempt_types(ctx_obj, key)
+        lines = render_ticket_state(state[0], state[1], state[2], writing, exempt_types=exempt)
     except Exception as exc:
         print(f"── {key}: ticket state unavailable ({type(exc).__name__})", file=sys.stderr)
         return
@@ -240,7 +270,9 @@ def _fetch_state(client, key: str, me: str | None = None) -> tuple[str, dict, st
     return issue.get("key") or key, fields, me or caller_id(client)
 
 
-def ticket_state_data(key: str, fields: dict, me: str | None, writing: bool) -> dict:
+def ticket_state_data(
+    key: str, fields: dict, me: str | None, writing: bool, *, exempt_types: frozenset[str] = frozenset()
+) -> dict:
     """The state as a JSON-ready dict: the same facts and hints as the text block."""
     status = fields.get("status") or {}
     assignee = _user_id(fields.get("assignee"))
@@ -257,7 +289,7 @@ def ticket_state_data(key: str, fields: dict, me: str | None, writing: bool) -> 
         "original_estimate_seconds": tracking.get("originalEstimateSeconds"),
         "remaining_estimate_seconds": tracking.get("remainingEstimateSeconds"),
         "labels": list(fields.get("labels") or []),
-        "hints": ticket_hints(fields, me, writing),
+        "hints": ticket_hints(fields, me, writing, exempt_types=exempt_types),
     }
 
 
@@ -278,7 +310,8 @@ def with_ticket_state(client, key: str, data, writing: bool = True, ctx_obj: dic
         state = _fetch_state(client, key, me)
         if state is None:
             return data
-        ticket_state = ticket_state_data(state[0], state[1], state[2], writing)
+        exempt = _exempt_types(ctx_obj, key)
+        ticket_state = ticket_state_data(state[0], state[1], state[2], writing, exempt_types=exempt)
     except Exception as exc:
         ticket_state = {"key": key, "error": type(exc).__name__}
     return {**data, "ticket_state": ticket_state}
@@ -291,7 +324,8 @@ def warn_if_unclaimed(client, key: str, ctx_obj: dict | None = None) -> str | No
     block after the write needs no second ``myself()``. Silent under
     ``--quiet`` and ``JIRA_TICKET_STATE=0``; a lookup error is ignored, the
     write goes ahead either way. Costs one issue read. The QA and resolved
-    status names come from the profile in ``ctx_obj`` or the issue key.
+    status names and the claim-exempt issue types come from the profile in
+    ``ctx_obj`` or the issue key.
     """
     ctx_obj = ctx_obj or {}
     if ctx_obj.get("quiet") or not _enabled():
@@ -299,11 +333,13 @@ def warn_if_unclaimed(client, key: str, ctx_obj: dict | None = None) -> str | No
     me = caller_id(client)
     try:
         status_sets = load_status_sets(profile=ctx_obj.get("profile"), issue_key=key)
-        issue = client.issue(key, fields="status,assignee")
+        exempt = _exempt_types(ctx_obj, key)
+        issue = client.issue(key, fields="status,assignee,issuetype")
         fields = issue.get("fields") if isinstance(issue, dict) else None
         if not isinstance(fields, dict):
             return me
-        line = claim_warning(key, claim_check(key, fields, me, status_sets))
+        check = claim_check(key, fields, me, status_sets)
+        line = claim_warning(key, {**check, "exempt": _is_exempt(fields, exempt)})
     except Exception:
         return me
     if line:
