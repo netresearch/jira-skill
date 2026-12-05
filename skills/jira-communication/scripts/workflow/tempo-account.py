@@ -8,12 +8,13 @@
 #     "click>=8.1.0,<9",
 # ]
 # ///
-"""Tempo Accounts (Server/DC) - create customers/accounts and link them to projects.
+"""Tempo Accounts (Server/DC) - read, create and link customers/accounts.
 
 Tempo Accounts is a Jira plugin (rest/tempo-accounts/1/*), reachable with the
 same Jira Personal Access Token this skill already uses elsewhere - no
-separate credential. Requires the Tempo "Manage Accounts" permission, which
-is independent of plain Jira project permissions.
+separate credential. Creating and linking requires the Tempo "Manage
+Accounts" permission, reading the "Browse Accounts" permission. Both are
+independent of plain Jira project permissions.
 """
 
 import sys
@@ -29,7 +30,7 @@ if _lib_path.exists():
 
 import click
 from lib.client import LazyJiraClient
-from lib.output import error, format_output, success, warning
+from lib.output import error, format_output, format_table, success, warning
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # CLI Definition
@@ -38,7 +39,7 @@ from lib.output import error, format_output, success, warning
 
 @click.group()
 @click.option("--json", "output_json", is_flag=True, help="Output as JSON")
-@click.option("--quiet", "-q", is_flag=True, help="Minimal output (just the created key/id)")
+@click.option("--quiet", "-q", is_flag=True, help="Minimal output (just keys/ids)")
 @click.option("--env-file", type=click.Path(), help="Environment file path")
 @click.option("--profile", "-P", help="Jira profile name from ~/.jira/profiles.json")
 @click.option("--debug", is_flag=True, help="Show debug information on errors")
@@ -46,7 +47,7 @@ from lib.output import error, format_output, success, warning
 def cli(ctx, output_json: bool, quiet: bool, env_file: str | None, profile: str | None, debug: bool):
     """Tempo Accounts management.
 
-    Create Tempo customers/accounts and link an account to a Jira project.
+    Read and create Tempo customers/accounts and link an account to a Jira project.
     """
     ctx.ensure_object(dict)
     ctx.obj["json"] = output_json
@@ -247,6 +248,221 @@ def account_link(ctx, account_id: int, project_key: str, default_account: bool, 
         success(f"Linked Tempo account {account_id} to project {project_key}")
         if default_account:
             print("  Marked as default account")
+
+
+# ═══════════════════════════════════════════════════════════════════════════════
+# Read commands
+# ═══════════════════════════════════════════════════════════════════════════════
+
+_ACCOUNT_API = "rest/tempo-accounts/1/account"
+
+
+def _summarize_account(raw: dict, links: list | None = None) -> dict:
+    """Reduce a Tempo account payload to the fields worth showing (no avatar URLs)."""
+    lead = raw.get("lead") or {}
+    customer = raw.get("customer") or {}
+    category = raw.get("category") or {}
+    summary: dict = {
+        "id": raw.get("id"),
+        "key": raw.get("key"),
+        "name": raw.get("name"),
+        "status": raw.get("status"),
+        "global": raw.get("global"),
+        "lead": {"name": lead.get("name"), "displayName": lead.get("displayName")} if lead else None,
+        "customer": (
+            {"id": customer.get("id"), "key": customer.get("key"), "name": customer.get("name")} if customer else None
+        ),
+        "category": (
+            {"id": category.get("id"), "key": category.get("key"), "name": category.get("name")} if category else None
+        ),
+    }
+    if links is None:
+        links = raw.get("links")
+    if links is not None:
+        summary["projects"] = [
+            {
+                "id": link.get("scope"),
+                "key": link.get("key"),
+                "name": link.get("name"),
+                "default": bool(link.get("defaultAccount")),
+            }
+            for link in links
+            if link.get("scopeType", "PROJECT") == "PROJECT"
+        ]
+    return summary
+
+
+def _fail(ctx, message: str, exc: Exception) -> None:
+    if ctx.obj["debug"]:
+        raise exc
+    error(f"{message}: {exc}")
+    sys.exit(1)
+
+
+@account.command("get")
+@click.argument("key")
+@click.pass_context
+def account_get(ctx, key: str):
+    """Show one Tempo account with its customer, category, lead and linked projects.
+
+    KEY: Account key (e.g., OPSNEWP, case-insensitive) or numeric account id
+    (e.g., 42). An all-digit value is always treated as an id.
+
+    --quiet prints only the numeric account id, which is what
+    'account link' expects.
+
+    Examples:
+
+      tempo-account account get OPSNEWP
+
+      tempo-account account get 42
+    """
+    client = ctx.obj["client"]
+    # Tempo keys are upper case; upper-casing matches the case-insensitive list filters.
+    path = f"{_ACCOUNT_API}/{key}" if key.isdigit() else f"{_ACCOUNT_API}/key/{key.upper()}"
+    try:
+        raw = client.get(path)
+    except Exception as e:
+        _fail(ctx, f"Could not read Tempo account '{key}'", e)
+    if not isinstance(raw, dict) or raw.get("id") is None:
+        error(f"Tempo account '{key}' not found")
+        sys.exit(1)
+
+    try:
+        links = client.get(f"{_ACCOUNT_API}/{raw['id']}/link") or []
+    except Exception as e:
+        warning(f"Could not read the project links of '{key}': {e}")
+        links = None
+
+    data = _summarize_account(raw, links)
+
+    if ctx.obj["quiet"]:
+        print(data["id"])
+    elif ctx.obj["json"]:
+        format_output(data, as_json=True)
+    else:
+        _print_account_details(data)
+
+
+def _print_account_details(data: dict) -> None:
+    print(f"{data['key']}: {data['name']}")
+    print(f"  ID: {data['id']}")
+    print(f"  Status: {data['status'] or '-'}")
+    lead = data["lead"] or {}
+    lead_display = lead.get("name") or "-"
+    if lead.get("displayName"):
+        lead_display += f" ({lead['displayName']})"
+    print(f"  Lead: {lead_display}")
+    customer = data["customer"]
+    print(f"  Customer: {customer['key']} - {customer['name']} (id={customer['id']})" if customer else "  Customer: -")
+    category = data["category"]
+    print(f"  Category: {category['key']} - {category['name']}" if category else "  Category: -")
+    print(f"  Global: {data['global']}")
+    if "projects" not in data:
+        print("  Projects: (could not be read)")
+    elif not data["projects"]:
+        print("  Projects: -")
+    else:
+        print("  Projects:")
+        for proj in data["projects"]:
+            suffix = " (default)" if proj["default"] else ""
+            print(f"    {proj['key']} - {proj['name']}{suffix}")
+
+
+@account.command("list")
+@click.option("--customer", "customer_key", help="Only accounts of this Tempo customer (customer key)")
+@click.option("--project", "project_key", help="Only accounts linked to this Jira project (project key)")
+@click.option("--include-archived", is_flag=True, help="Also list archived accounts")
+@click.pass_context
+def account_list(ctx, customer_key: str | None, project_key: str | None, include_archived: bool):
+    """List Tempo accounts, optionally filtered by customer and/or linked project.
+
+    Both filters can be combined. Lists the accounts the token may browse.
+
+    Examples:
+
+      tempo-account account list --customer NEWP
+
+      tempo-account account list --project NEWP
+    """
+    client = ctx.obj["client"]
+    try:
+        raw_accounts = (
+            client.tempo_account_get_accounts(skip_archived="false" if include_archived else "true", expand="true")
+            or []
+        )
+    except Exception as e:
+        _fail(ctx, "Could not read Tempo accounts", e)
+
+    accounts = [_summarize_account(a) for a in raw_accounts if isinstance(a, dict)]
+
+    if customer_key:
+        wanted = customer_key.lower()
+        accounts = [a for a in accounts if a["customer"] and str(a["customer"].get("key", "")).lower() == wanted]
+
+    if project_key:
+        wanted = project_key.lower()
+        accounts = [
+            a for a in accounts if any(str(p.get("key") or "").lower() == wanted for p in a.get("projects", []))
+        ]
+
+    accounts.sort(key=lambda a: str(a["key"]))
+
+    if ctx.obj["quiet"]:
+        for a in accounts:
+            print(a["key"])
+    elif ctx.obj["json"]:
+        format_output(accounts, as_json=True)
+    else:
+        rows = [
+            {
+                "ID": a["id"],
+                "KEY": a["key"],
+                "NAME": a["name"],
+                "STATUS": a["status"] or "",
+                "CUSTOMER": (a["customer"] or {}).get("key") or "",
+                "CATEGORY": (a["category"] or {}).get("key") or "",
+                "LEAD": (a["lead"] or {}).get("name") or "",
+                "PROJECTS": ", ".join(f"{p['key']}*" if p["default"] else str(p["key"]) for p in a.get("projects", [])),
+            }
+            for a in accounts
+        ]
+        print(format_table(rows, ["ID", "KEY", "NAME", "STATUS", "CUSTOMER", "CATEGORY", "LEAD", "PROJECTS"]))
+        if any(p["default"] for a in accounts for p in a.get("projects", [])):
+            print("\n* = default account of that project")
+
+
+@customer.command("list")
+@click.option("--search", help="Only customers whose key or name contains this text")
+@click.pass_context
+def customer_list(ctx, search: str | None):
+    """List Tempo customers.
+
+    --quiet prints only the customer keys.
+
+    Example:
+
+      tempo-account customer list --search example
+    """
+    client = ctx.obj["client"]
+    try:
+        raw_customers = client.tempo_account_get_customers(query=search) or []
+    except Exception as e:
+        _fail(ctx, "Could not read Tempo customers", e)
+
+    customers = [
+        {"id": c.get("id"), "key": c.get("key"), "name": c.get("name")} for c in raw_customers if isinstance(c, dict)
+    ]
+    customers.sort(key=lambda c: str(c["key"]))
+
+    if ctx.obj["quiet"]:
+        for c in customers:
+            print(c["key"])
+    elif ctx.obj["json"]:
+        format_output(customers, as_json=True)
+    else:
+        rows = [{"ID": c["id"], "KEY": c["key"], "NAME": c["name"]} for c in customers]
+        print(format_table(rows, ["ID", "KEY", "NAME"]))
 
 
 if __name__ == "__main__":

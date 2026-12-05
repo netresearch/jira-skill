@@ -5,7 +5,7 @@
 
 ## When to load
 
-Load this reference whenever the user wants to create a sub-task (`--parent`), set a custom reporter, attach components, or pass custom-field values on create via `--fields-json`.
+Load this reference whenever the user wants to create a sub-task (`--parent`), set a custom reporter, attach components, or pass custom-field values on create via `--fields-json`, and for admin-scope work: creating a project (`jira-create.py project`) or looking up, creating and linking Tempo customers and accounts (`tempo-account.py`).
 
 ## Sub-tasks via `--parent`
 
@@ -68,5 +68,16 @@ uv run ${CLAUDE_SKILL_DIR}/scripts/workflow/jira-create.py project OPSPROJ "OPS 
 ```
 
 `tempo-account.py account create` takes `--customer-key` for an account that belongs to a Tempo customer and `--category KEY` for the account category (e.g. `OPS`). Without `--customer-key` the account is created without a customer, open and non-global.
+
+Read commands, to look up the numeric id `account link` needs or to mirror an existing account's customer, category and lead:
+
+```bash
+uv run ${CLAUDE_SKILL_DIR}/scripts/workflow/tempo-account.py account get OPSPROJ          # customer, category, lead, linked projects (* default)
+uv run ${CLAUDE_SKILL_DIR}/scripts/workflow/tempo-account.py --quiet account get OPSPROJ  # just the numeric id
+uv run ${CLAUDE_SKILL_DIR}/scripts/workflow/tempo-account.py account list --customer CUST --project PROJ
+uv run ${CLAUDE_SKILL_DIR}/scripts/workflow/tempo-account.py customer list --search "Example"
+```
+
+`account get` takes a key (case-insensitive) or a numeric id; an all-digit value is always read as an id. `account list` skips archived accounts unless `--include-archived` is given. `--customer` and `--project` filter by key and can be combined. All read commands take the global `--json` and `--quiet`; reading needs the Tempo "Browse Accounts" permission only.
 
 These exercise Jira Administrator / Tempo Administrator rights on whichever PAT is configured. On Jira Server a PAT carries the full permission set of the user who created it, so there is no separate, narrower credential for this — check before running these against an instance where that scope is not expected.

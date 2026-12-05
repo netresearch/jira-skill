@@ -98,7 +98,7 @@ set -a; source ~/.env.jira; set +a
 curl -sS -H "Authorization: Bearer $JIRA_PERSONAL_TOKEN" -H "Content-Type: application/json" \
   -X POST "${JIRA_URL%/}/rest/tempo-timesheets/4/worklogs/search" \
   -d '{"from":"2026-06-01","to":"2026-06-30","accountKey":["ACME"]}'
-# account lookup (key/name/lead): GET /rest/tempo-accounts/1/account/<id>
+# account lookup (id/name/lead/customer/projects): tempo-account.py account get ACME
 ```
 
 ### When the account search comes back short
